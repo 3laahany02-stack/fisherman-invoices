@@ -28,7 +28,7 @@ const firebaseConfig = {
   measurementId: "G-S6MGWF2QPF"
 };
 
-const DEFAULT_ADMIN_PIN = "2026";
+const DEFAULT_ADMIN_PIN = "752022";
 const IMP_ID_KEY = "__IMPERSONATING_DEVICE_ID__";
 const IMP_NAME_KEY = "__IMPERSONATING_NAME__";
 const IMP_BACKUP_KEY = "__ADMIN_ORIGINAL_BACKUP__";
@@ -464,8 +464,7 @@ function renderPinScreen() {
   body.innerHTML = `
     <div style="max-width:340px;margin:28px auto;text-align:center;">
       <div style="font-size:38px;margin-bottom:8px;">🔐</div>
-      <h4 style="margin:0 0 8px;">أدخل رمز الإدارة (PIN)</h4>
-      <p style="font-size:12px;opacity:0.75;margin:0 0 14px;">الرمز الافتراضي للتجربة: <b>${DEFAULT_ADMIN_PIN}</b> (تقدر تغيّره من جوه اللوحة)</p>
+      <h4 style="margin:0 0 12px;">أدخل رمز الإدارة (PIN)</h4>
       <input type="password" id="caPinInput" class="ca-input" placeholder="أدخل الرمز..." style="width:100%;text-align:center;font-size:18px;margin-bottom:10px;" />
       <button type="button" class="ca-btn primary" id="caPinSubmit" style="width:100%;">دخول لوحة الإدارة</button>
       <div id="caPinErr" style="color:#ef4444;font-size:12px;margin-top:8px;"></div>
