@@ -931,7 +931,7 @@ function renderUserPushTab(user) {
       const modeLbl = p.mode === "set" ? "استبدال (=)" : "إضافة (+)";
       const badge = p.status === "applied"
         ? `<span class="ca-badge applied">✅ تم الاستلام</span>`
-        : `<span class="ca-badge pending">⏳ قيد الانتظار</span>`;
+        : `<span class="ca-badge pending">⏳ قيد الانتظار</span> <button type="button" class="ca-btn ca-cancel-push" data-pid="${escHtml(d.id)}" style="padding:2px 6px;font-size:11px;color:#dc2626;" title="إلغاء هذا الإرسال">✕</button>`;
       return `
         <tr>
           <td>${escHtml(fmtAgo(p.createdAtMs))}</td>
@@ -947,6 +947,13 @@ function renderUserPushTab(user) {
         <tbody>${rows}</tbody>
       </table>
     `;
+    hw.querySelectorAll(".ca-cancel-push").forEach((btn) => {
+      btn.onclick = async () => {
+        if (!confirm("إلغاء هذا الإرسال قبل استلام المندوب؟")) return;
+        await deleteDoc(doc(db, "devices", user.deviceId, "stock_pushes", btn.dataset.pid));
+        b?.showToast("تم إلغاء الإرسال ✅");
+      };
+    });
   });
 }
 
