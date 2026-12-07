@@ -1,5 +1,5 @@
-const CACHE_NAME = 'invoice-app-v34';
-const ASSETS = ['./', './index.html', './xlsx.full.min.js', './sayad_stock_template.xlsx'];
+const CACHE_NAME = 'invoice-app-v39';
+const ASSETS = ['./', './index.html', './cloud-admin.js', './vodafone-cash.js', './xlsx.full.min.js', './sayad_stock_template.xlsx'];
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
@@ -20,8 +20,9 @@ self.addEventListener('activate', (event) => {
 // Network-first for HTML so updates load instantly, cache-first fallback for offline
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
-  const isHtml = event.request.mode === 'navigate' || event.request.url.includes('.html');
-  if (isHtml) {
+  if (new URL(event.request.url).origin !== self.location.origin) return;
+  const isDynamic = event.request.mode === 'navigate' || event.request.url.includes('.html') || event.request.url.includes('.js');
+  if (isDynamic) {
     event.respondWith(
       fetch(event.request)
         .then((response) => {

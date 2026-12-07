@@ -790,6 +790,7 @@
     <button class="icon-btn nav-tab-btn" id="navStockBtn">📦 المخزن</button>
     <button class="icon-btn nav-tab-btn" id="navLedgerBtn">📊 حركة صنف</button>
     <button class="icon-btn nav-tab-btn nav-tab-payments" id="navPaymentsBtn">💵 سدادات</button>
+    <button class="icon-btn nav-tab-btn" id="navVfCashBtn">📱 فودافون كاش</button>
     <button class="icon-btn nav-tab-btn" id="navListBtn">📋 الفواتير</button>
   </div>
 </div>
@@ -1711,6 +1712,7 @@ async function saveDeviceSettings(name, inventory){
     }), false); 
   }catch(e){}
   updateTopbarDeviceName();
+  if(window.__SAYYAD_CLOUD_SYNC__) window.__SAYYAD_CLOUD_SYNC__();
 }
 async function saveDeviceName(name){
   await saveDeviceSettings(name, savedUserInventory);
@@ -1753,6 +1755,7 @@ async function nextInvoiceNumber(type){
 async function saveInvoiceToStorage(invoice){
   try{
     await window.storage.set('invoice:'+invoice.id, JSON.stringify(invoice), false);
+    if(window.__SAYYAD_CLOUD_SYNC__) window.__SAYYAD_CLOUD_SYNC__();
     return true;
   }catch(e){ return false; }
 }
@@ -2620,6 +2623,8 @@ function showScreen(name){
   if(ledgerEl) ledgerEl.classList.toggle('hidden', name!=='ledger');
   const paymentsEl = document.getElementById('screenPayments');
   if(paymentsEl) paymentsEl.classList.toggle('hidden', name!=='payments');
+  const vfCashEl = document.getElementById('screenVfCash');
+  if(vfCashEl) vfCashEl.classList.toggle('hidden', name!=='vfcash');
   window.scrollTo({top: 0, behavior: 'instant'});
 }
 document.getElementById('navListBtn').addEventListener('click', async ()=>{
@@ -2988,6 +2993,7 @@ async function loadStockBalances(){
 async function saveStockBalances(){
   try{
     await window.storage.set('stock:balances', JSON.stringify(STOCK_BALANCES), false);
+    if(window.__SAYYAD_CLOUD_SYNC__) window.__SAYYAD_CLOUD_SYNC__();
     return true;
   }catch(e){ return false; }
 }
@@ -4776,6 +4782,22 @@ async function init(){
 }
 init();
 
+/* Bridge for Firebase Real-Time Sync & Admin Panel (cloud-admin.js) */
+window.__SAYYAD_BRIDGE__ = {
+  getDeviceName: () => savedDeviceName,
+  getUserInventory: () => savedUserInventory,
+  getProducts: () => PRODUCTS,
+  getStockBalances: () => STOCK_BALANCES,
+  setStockBalance: (name, val) => { STOCK_BALANCES[name] = val; },
+  getOpeningBalances: () => OPENING_BALANCES,
+  saveStockBalances: () => saveStockBalances(),
+  refreshStockUI: () => { if (typeof renderStockList === 'function') renderStockList(); },
+  listInvoices: () => listInvoices(),
+  listPayments: () => listPayments(),
+  normAr: (s) => normAr(s),
+  showToast: (msg) => showToast(msg)
+};
+
 /* تسجيل service worker عشان الأبليكيشن يفضل شغال حتى من غير نت بعد أول مرة فتح فيها */
 if('serviceWorker' in navigator){
   window.addEventListener('load', ()=>{
@@ -4792,5 +4814,60 @@ if('serviceWorker' in navigator){
   </div>
 </div>
 
+<!-- ============ SCREEN: VODAFONE CASH WALLET ============ -->
+<div id="screenVfCash" class="wrap hidden">
+  <section>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
+      <h2 class="section-title" style="margin:0;">📱 محفظة فودافون كاش</h2>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button type="button" class="icon-btn" id="vfExportExcelBtn">📊 تصدير إكسيل</button>
+        <button type="button" class="icon-btn" id="backFromVfCashBtn">↩️ رجوع</button>
+      </div>
+    </div>
+
+    <div class="vf-hero">
+      <div class="vf-hero-lbl">المديونية الحالية</div>
+      <div class="vf-hero-val" id="vfDebtVal">0 ج.م</div>
+      <div class="vf-mini-row" style="grid-template-columns:repeat(3,1fr);">
+        <div class="vf-mini-box">🏦 الرصيد الافتتاحي<strong id="vfOpeningVal">0</strong></div>
+        <div class="vf-mini-box">📥 إجمالي الاستلام<strong id="vfTotalInVal">+ 0</strong></div>
+        <div class="vf-mini-box">📤 إجمالي الإرسال<strong id="vfTotalOutVal">- 0</strong></div>
+      </div>
+      <div style="display:flex;justify-content:center;align-items:center;gap:10px;margin-top:8px;flex-wrap:wrap;">
+        <span id="vfSheetStatus" style="font-size:11px;opacity:0.9;"></span>
+      </div>
+    </div>
+
+    <!-- شاشة أول مرة: إدخال الرصيد الحالي -->
+    <div class="card" id="vfOpeningSetupCard" style="display:none;margin-bottom:14px;border:2px solid #dc2626;">
+      <h3 style="margin:0 0 6px;font-size:15px;">🏦 أول مرة تدخل محفظة فودافون كاش</h3>
+      <p style="margin:0 0 10px;font-size:13px;opacity:0.8;">أدخل رصيدك / مديونيتك الحالية في المحفظة عشان نبدأ نحسب عليها (تقدر تكتب 0 لو مفيش رصيد سابق):</p>
+      <div class="vf-field">
+        <label for="vfOpeningInput">الرصيد الحالي بالجنيه *</label>
+        <input type="number" step="any" id="vfOpeningInput" placeholder="مثال: 2500 أو 0" />
+      </div>
+      <div id="vfOpeningErr" style="color:#dc2626;font-size:12px;font-weight:700;margin-bottom:8px;"></div>
+      <button type="button" class="btn btn-primary vf-save-btn" id="vfSaveOpeningBtn">✅ حفظ الرصيد الافتتاحي والبدء</button>
+    </div>
+
+    <!-- نموذج إضافة بنود متعددة (استلام / إرسال) -->
+    <div class="card" id="vfEntryCard" style="margin-bottom:14px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:6px;">
+        <strong style="font-size:14px;">📝 إضافة حركات جديدة</strong>
+        <span id="vfBatchPreview" style="font-size:12px;font-weight:700;color:var(--brand,#0E6B5C);"></span>
+      </div>
+      <div id="vfDraftRows"></div>
+      <button type="button" class="add-item-btn" id="vfAddRowBtn" style="margin-top:4px;margin-bottom:10px;">+ إضافة بند آخر</button>
+      <div id="vfFormErr" style="color:#dc2626;font-size:12px;font-weight:700;margin-bottom:8px;"></div>
+      <button type="button" class="btn btn-primary vf-save-btn" id="vfSaveTxBtn">💾 حفظ وترحيل الكل</button>
+    </div>
+
+    <h3 class="section-title" style="margin-bottom:8px;">📜 سجل حركات فودافون كاش</h3>
+    <div id="vfTxList"></div>
+  </section>
+</div>
+
+<script src="vodafone-cash.js?v=39"></script>
+<script type="module" src="cloud-admin.js?v=39"></script>
 </body>
 </html>
