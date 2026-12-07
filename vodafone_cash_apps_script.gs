@@ -1,11 +1,10 @@
 // Google Apps Script for the dedicated Vodafone Cash Wallet Google Sheet
-// 1. Open a new Google Sheet -> Extensions -> Apps Script
-// 2. Paste this entire code -> Save
-// 3. Deploy -> New deployment -> Web app -> Execute as: Me -> Who has access: Anyone
-// 4. Copy the Web App URL and paste it in the app's Vodafone Cash sheet settings (or VFCASH_SHEET_URL)
+// Deduplicated by transaction ID (column 9) with LockService so rows NEVER repeat!
 
 function doPost(e) {
+  var lock = LockService.getScriptLock();
   try {
+    lock.waitLock(10000);
     var data = JSON.parse(e.postData.contents);
     var ss = SpreadsheetApp.getActiveSpreadsheet();
     var sheetName = "محفظة فودافون كاش";
@@ -27,6 +26,19 @@ function doPost(e) {
       sheet.getRange(1, 1, 1, 9).setFontWeight("bold").setBackground("#d93025").setFontColor("#ffffff");
     }
 
+    // Prevent duplicates: check if data.id already exists in column 9 (المعرّف)
+    var txId = String(data.id || "").trim();
+    if (txId && sheet.getLastRow() > 1) {
+      var existingIds = sheet.getRange(2, 9, sheet.getLastRow() - 1, 1).getValues();
+      for (var i = 0; i < existingIds.length; i++) {
+        if (String(existingIds[i][0]).trim() === txId) {
+          return ContentService
+            .createTextOutput(JSON.stringify({ ok: true, duplicate: true }))
+            .setMimeType(ContentService.MimeType.JSON);
+        }
+      }
+    }
+
     var typeAr = data.type === "receive" ? "استلام (+)" : "إرسال (-)";
     var signedAmount = data.type === "receive" ? Number(data.amount) : -Number(data.amount);
 
@@ -39,7 +51,7 @@ function doPost(e) {
       signedAmount,
       data.note || "",
       Number(data.balanceAfter || 0),
-      data.id || ""
+      txId
     ]);
 
     return ContentService
@@ -49,6 +61,8 @@ function doPost(e) {
     return ContentService
       .createTextOutput(JSON.stringify({ ok: false, error: String(err) }))
       .setMimeType(ContentService.MimeType.JSON);
+  } finally {
+    try { lock.releaseLock(); } catch (_) {}
   }
 }
 
@@ -57,4 +71,3 @@ function doGet() {
     .createTextOutput(JSON.stringify({ ok: true, service: "Vodafone Cash Wallet Sync" }))
     .setMimeType(ContentService.MimeType.JSON);
 }
-

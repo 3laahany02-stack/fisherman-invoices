@@ -11,6 +11,8 @@
   let vfTransactions = [];
   let draftRows = [{ id: 1, type: "receive", amount: "", note: "" }];
   let draftSeq = 2;
+  const syncingIds = new Set();
+  let isSavingBatch = false;
 
   function getSheetUrl() {
     return DEFAULT_VFCASH_SHEET_URL;
@@ -70,6 +72,8 @@
   async function syncTxToDedicatedSheet(tx) {
     const url = getSheetUrl();
     if (!url) return { ok: false, noUrl: true };
+    if (tx.synced || syncingIds.has(tx.id)) return { ok: true };
+    syncingIds.add(tx.id);
     try {
       await fetch(url, {
         method: "POST",
@@ -77,11 +81,16 @@
         headers: { "Content-Type": "text/plain;charset=utf-8" },
         body: JSON.stringify(tx)
       });
+      // Mark synced in the live array (even if loadTransactions() ran meanwhile)
       tx.synced = true;
+      const found = vfTransactions.find((t) => t.id === tx.id);
+      if (found) found.synced = true;
       saveTransactions();
       return { ok: true };
     } catch (e) {
       return { ok: false };
+    } finally {
+      syncingIds.delete(tx.id);
     }
   }
 
@@ -385,6 +394,7 @@
     const saveBtn = document.getElementById("vfSaveTxBtn");
     if (saveBtn) {
       saveBtn.onclick = async () => {
+        if (isSavingBatch) return;
         const errEl = document.getElementById("vfFormErr");
         // Validate every single row (both amount and note mandatory!)
         for (let i = 0; i < draftRows.length; i++) {
@@ -401,6 +411,9 @@
           }
         }
         errEl.textContent = "";
+        isSavingBatch = true;
+        saveBtn.disabled = true;
+        try {
 
         const b = window.__SAYYAD_BRIDGE__;
         const now = new Date();
@@ -453,6 +466,10 @@
           b?.showToast(`تم حفظ وترحيل ${newTxs.length} بند لشيت فودافون كاش ✅`);
         } else {
           b?.showToast(`تم حفظ ${newTxs.length} بند محلياً (ترحّل ${syncedCount}) ✅`);
+        }
+        } finally {
+          isSavingBatch = false;
+          saveBtn.disabled = false;
         }
       };
     }
