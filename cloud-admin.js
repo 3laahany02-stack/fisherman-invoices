@@ -862,7 +862,7 @@ function renderUserPushTab(user) {
 
     const header = rows[0].map((h) => String(h || "").trim());
     let nameCol = header.findIndex((h) => h.includes("صنف") || h.includes("منتج") || h.toLowerCase().includes("name"));
-    let qtyCol = header.findIndex((h) => h.includes("إجمالي") || h.includes("اجمالي") || h.includes("كمي") || h.toLowerCase().includes("qty"));
+    let qtyCol = header.findIndex((h) => h.includes("رصيد") || h.includes("دست") || h.includes("إجمالي") || h.includes("اجمالي") || h.includes("كمي") || h.toLowerCase().includes("qty"));
     if (nameCol < 0) nameCol = 0;
     if (qtyCol < 0) qtyCol = 1;
 

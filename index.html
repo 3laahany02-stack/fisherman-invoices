@@ -4828,7 +4828,7 @@ window.__SAYYAD_BRIDGE__ = {
   setStockBalance: (name, val) => { STOCK_BALANCES[name] = val; },
   getOpeningBalances: () => OPENING_BALANCES,
   saveStockBalances: () => saveStockBalances(),
-  refreshStockUI: () => { if (typeof renderStockList === 'function') renderStockList(); },
+  refreshStockUI: () => { if (typeof renderStockScreen === 'function') renderStockScreen(); },
   listInvoices: () => listInvoices(),
   listPayments: () => listPayments(),
   normAr: (s) => normAr(s),
