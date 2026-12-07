@@ -922,6 +922,7 @@
       <input type="text" id="stockSearchInput" placeholder="🔍 بحث باسم الصنف..." class="stock-search-input">
       <div class="stock-filters">
         <button type="button" class="stock-filter-chip active" data-filter="all">الكل</button>
+        <button type="button" class="stock-filter-chip" data-filter="instock">📦 متوفر (له كمية)</button>
         <button type="button" class="stock-filter-chip" data-filter="low">أوشك على النفاد (&lt; 1 دستة)</button>
         <button type="button" class="stock-filter-chip" data-filter="zero">منتهي (0)</button>
       </div>
@@ -3143,7 +3144,9 @@ function renderStockScreen(filter, query){
     const nq = normAr(currentStockQuery);
     list = list.filter(p => normAr(p.name).includes(nq));
   }
-  if(currentStockFilter === 'low'){
+  if(currentStockFilter === 'instock'){
+    list = list.filter(p => getProductStock(p.name) > 0);
+  } else if(currentStockFilter === 'low'){
     list = list.filter(p => {
       const b = getProductStock(p.name);
       return b > 0 && b < 1;
