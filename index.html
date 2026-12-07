@@ -4663,6 +4663,22 @@ if(saveDevBtn){
       if(input) input.focus();
       return;
     }
+    if(typeof window.__SAYYAD_CHECK_REP_NAME__ === 'function'){
+      saveDevBtn.disabled = true;
+      const origTxt = saveDevBtn.textContent;
+      saveDevBtn.textContent = 'جاري التحقق من الاسم...';
+      try {
+        const chk = await window.__SAYYAD_CHECK_REP_NAME__(val);
+        if(chk && chk.taken){
+          showToast(`⚠️ الاسم "${val}" مسجّل بالفعل لجهاز آخر — اختر اسماً مختلفاً`);
+          if(input) input.focus();
+          return;
+        }
+      } finally {
+        saveDevBtn.disabled = false;
+        saveDevBtn.textContent = origTxt;
+      }
+    }
     const chosenInv = (invSelect?.value || savedUserInventory || "مخزون رئيسي").trim();
     await saveDeviceSettings(val, chosenInv);
     closeDeviceSetupModal();
@@ -4867,7 +4883,7 @@ if('serviceWorker' in navigator){
   </section>
 </div>
 
-<script src="vodafone-cash.js?v=41"></script>
-<script type="module" src="cloud-admin.js?v=41"></script>
+<script src="vodafone-cash.js?v=42"></script>
+<script type="module" src="cloud-admin.js?v=42"></script>
 </body>
 </html>

@@ -15,7 +15,8 @@ import {
   limit,
   onSnapshot,
   serverTimestamp,
-  getDoc
+  getDoc,
+  getDocs
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const firebaseConfig = {
@@ -865,6 +866,25 @@ function initCloudAdmin() {
     const app = initializeApp(firebaseConfig);
     db = getFirestore(app);
     window.__SAYYAD_CLOUD_SYNC__ = scheduleSync;
+    window.__SAYYAD_CHECK_REP_NAME__ = async (candidateName) => {
+      const b = getBridge();
+      if (!db || !b) return { taken: false, offline: true };
+      try {
+        const targetNorm = b.normAr(candidateName);
+        if (!targetNorm) return { taken: false };
+        const snap = await getDocs(collection(db, "devices"));
+        for (const d of snap.docs) {
+          const data = d.data();
+          if (!data || d.id === myDeviceId) continue;
+          if (b.normAr(data.deviceName || "") === targetNorm) {
+            return { taken: true, existingName: data.deviceName };
+          }
+        }
+        return { taken: false };
+      } catch (e) {
+        return { taken: false, offline: true };
+      }
+    };
 
     // Initial snapshot + live listener for incoming stock pushes
     setTimeout(() => {
