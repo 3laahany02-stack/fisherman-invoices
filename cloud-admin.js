@@ -113,7 +113,7 @@ function enterImpersonation(user) {
   const keysToClear = [];
   for (let i = 0; i < localStorage.length; i++) {
     const k = localStorage.key(i);
-    if (k && (k.startsWith("local:") || k.startsWith("fisherman_") || k.startsWith("vfcash:"))) {
+    if (k && (k.startsWith("local:") || k.startsWith("fisherman_") || k.startsWith("vfcash:") || k.startsWith("cashwallet:"))) {
       keysToClear.push(k);
     }
   }
@@ -146,6 +146,13 @@ function enterImpersonation(user) {
   if (Array.isArray(user.vfCashTransactions)) {
     localStorage.setItem("vfcash:transactions", JSON.stringify(user.vfCashTransactions));
   }
+  if (user.cashWalletOpeningSet) {
+    localStorage.setItem("cashwallet:opening_balance", String(user.cashWalletOpening ?? 0));
+    localStorage.setItem("cashwallet:opening_set", "1");
+  }
+  if (Array.isArray(user.cashWalletTransactions)) {
+    localStorage.setItem("cashwallet:transactions", JSON.stringify(user.cashWalletTransactions));
+  }
 
   localStorage.setItem(IMP_ID_KEY, user.deviceId);
   localStorage.setItem(IMP_NAME_KEY, devName);
@@ -158,7 +165,7 @@ function exitImpersonation() {
   const keysToClear = [];
   for (let i = 0; i < localStorage.length; i++) {
     const k = localStorage.key(i);
-    if (k && (k.startsWith("local:") || k.startsWith("fisherman_") || k.startsWith("vfcash:"))) {
+    if (k && (k.startsWith("local:") || k.startsWith("fisherman_") || k.startsWith("vfcash:") || k.startsWith("cashwallet:"))) {
       keysToClear.push(k);
     }
   }
@@ -280,6 +287,11 @@ async function syncMySnapshotNow() {
       vfCashOpeningSet: localStorage.getItem("vfcash:opening_set") === "1",
       vfCashOpening: window.__SAYYAD_VFCASH__ ? window.__SAYYAD_VFCASH__.getOpening() : 0,
       vfCashTransactions: window.__SAYYAD_VFCASH__ ? window.__SAYYAD_VFCASH__.getTransactions().slice(0, 60) : [],
+      cashWalletDebt: window.__SAYYAD_CASH__ ? window.__SAYYAD_CASH__.getDebt() : 0,
+      cashWalletCount: window.__SAYYAD_CASH__ ? window.__SAYYAD_CASH__.getTransactions().length : 0,
+      cashWalletOpeningSet: localStorage.getItem("cashwallet:opening_set") === "1",
+      cashWalletOpening: window.__SAYYAD_CASH__ ? window.__SAYYAD_CASH__.getOpening() : 0,
+      cashWalletTransactions: window.__SAYYAD_CASH__ ? window.__SAYYAD_CASH__.getTransactions().slice(0, 60) : [],
       lastSeen: serverTimestamp(),
       lastSeenMs: Date.now()
     }, { merge: true });
@@ -407,7 +419,7 @@ function exportFullLocalBackup() {
   const dump = { exportedAt: new Date().toISOString(), app: "fisherman-invoices", data: {} };
   for (let i = 0; i < localStorage.length; i++) {
     const k = localStorage.key(i);
-    if (k && (k.startsWith("local:") || k.startsWith("fisherman_") || k.startsWith("vfcash:"))) {
+    if (k && (k.startsWith("local:") || k.startsWith("fisherman_") || k.startsWith("vfcash:") || k.startsWith("cashwallet:"))) {
       dump.data[k] = localStorage.getItem(k);
     }
   }
@@ -431,7 +443,7 @@ async function importFullLocalBackup(file) {
     }
     if (!confirm("سيتم استعادة جميع الفواتير والمخزون وفودافون كاش من هذا الملف. متأكد؟")) return;
     for (const [k, v] of Object.entries(parsed.data)) {
-      if (k.startsWith("local:") || k.startsWith("fisherman_") || k.startsWith("vfcash:")) {
+      if (k.startsWith("local:") || k.startsWith("fisherman_") || k.startsWith("vfcash:") || k.startsWith("cashwallet:")) {
         localStorage.setItem(k, v);
       }
     }
@@ -644,6 +656,7 @@ function renderDevicesList() {
           <span>📦 الرصيد: <b>${escHtml(d.totalDozens ?? 0)}</b> دستة</span>
           <span>📋 الفواتير: <b>${escHtml(d.invoicesCount ?? 0)}</b></span>
           <span>📱 كاش: <b>${escHtml(d.vfCashDebt ?? 0)}</b> ج.م</span>
+          <span>💰 نقدي: <b>${escHtml(d.cashWalletDebt ?? 0)}</b> ج.م</span>
         </div>
       </div>
     `;

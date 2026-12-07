@@ -791,6 +791,7 @@
     <button class="icon-btn nav-tab-btn" id="navLedgerBtn">📊 حركة صنف</button>
     <button class="icon-btn nav-tab-btn nav-tab-payments" id="navPaymentsBtn">💵 سدادات</button>
     <button class="icon-btn nav-tab-btn" id="navVfCashBtn">📱 فودافون كاش</button>
+    <button class="icon-btn nav-tab-btn" id="navCashWalletBtn">💰 نقدي</button>
     <button class="icon-btn nav-tab-btn" id="navListBtn">📋 الفواتير</button>
   </div>
 </div>
@@ -2647,6 +2648,8 @@ function showScreen(name){
   if(paymentsEl) paymentsEl.classList.toggle('hidden', name!=='payments');
   const vfCashEl = document.getElementById('screenVfCash');
   if(vfCashEl) vfCashEl.classList.toggle('hidden', name!=='vfcash');
+  const cashWalletEl = document.getElementById('screenCashWallet');
+  if(cashWalletEl) cashWalletEl.classList.toggle('hidden', name!=='cashwallet');
   window.scrollTo({top: 0, behavior: 'instant'});
 }
 document.getElementById('navListBtn').addEventListener('click', async ()=>{
@@ -4907,7 +4910,61 @@ if('serviceWorker' in navigator){
   </section>
 </div>
 
+<!-- ============ SCREEN: CASH WALLET (خزينة النقدي) ============ -->
+<div id="screenCashWallet" class="wrap hidden">
+  <section>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
+      <h2 class="section-title" style="margin:0;">💰 خزينة النقدي</h2>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button type="button" class="icon-btn" id="cwExportExcelBtn">📊 تصدير إكسيل</button>
+        <button type="button" class="icon-btn" id="backFromCashWalletBtn">↩️ رجوع</button>
+      </div>
+    </div>
+
+    <div class="cw-hero">
+      <div class="cw-hero-lbl">المديونية / الرصيد الحالي</div>
+      <div class="cw-hero-val" id="cwDebtVal">0 ج.م</div>
+      <div class="cw-mini-row" style="grid-template-columns:repeat(3,1fr);">
+        <div class="cw-mini-box">🏦 الرصيد الافتتاحي<strong id="cwOpeningVal">0</strong></div>
+        <div class="cw-mini-box">📥 إجمالي الاستلام<strong id="cwTotalInVal">+ 0</strong></div>
+        <div class="cw-mini-box">📤 إجمالي التسليم<strong id="cwTotalOutVal">- 0</strong></div>
+      </div>
+      <div style="display:flex;justify-content:center;align-items:center;gap:10px;margin-top:8px;flex-wrap:wrap;">
+        <span id="cwSheetStatus" style="font-size:11px;opacity:0.9;"></span>
+      </div>
+    </div>
+
+    <!-- شاشة أول مرة: إدخال الرصيد الحالي -->
+    <div class="card" id="cwOpeningSetupCard" style="display:none;margin-bottom:14px;border:2px solid #16a34a;">
+      <h3 style="margin:0 0 6px;font-size:15px;">🏦 أول مرة تدخل خزينة النقدي</h3>
+      <p style="margin:0 0 10px;font-size:13px;opacity:0.8;">أدخل رصيدك / مديونيتك النقدية الحالية عشان نبدأ نحسب عليها (تقدر تكتب 0 لو مفيش رصيد سابق):</p>
+      <div class="cw-field">
+        <label for="cwOpeningInput">الرصيد الحالي بالجنيه *</label>
+        <input type="number" step="any" id="cwOpeningInput" placeholder="مثال: 5000 أو 0" />
+      </div>
+      <div id="cwOpeningErr" style="color:#dc2626;font-size:12px;font-weight:700;margin-bottom:8px;"></div>
+      <button type="button" class="btn btn-primary cw-save-btn" id="cwSaveOpeningBtn">✅ حفظ الرصيد الافتتاحي والبدء</button>
+    </div>
+
+    <!-- نموذج إضافة بنود متعددة (استلام / تسليم) -->
+    <div class="card" id="cwEntryCard" style="margin-bottom:14px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:6px;">
+        <strong style="font-size:14px;">📝 إضافة حركات نقدي جديدة</strong>
+        <span id="cwBatchPreview" style="font-size:12px;font-weight:700;color:var(--brand,#0E6B5C);"></span>
+      </div>
+      <div id="cwDraftRows"></div>
+      <button type="button" class="add-item-btn" id="cwAddRowBtn" style="margin-top:4px;margin-bottom:10px;">+ إضافة بند آخر</button>
+      <div id="cwFormErr" style="color:#dc2626;font-size:12px;font-weight:700;margin-bottom:8px;"></div>
+      <button type="button" class="btn btn-primary cw-save-btn" id="cwSaveTxBtn">💾 حفظ وترحيل الكل</button>
+    </div>
+
+    <h3 class="section-title" style="margin-bottom:8px;">📜 سجل حركات النقدي</h3>
+    <div id="cwTxList"></div>
+  </section>
+</div>
+
 <script src="vodafone-cash.js"></script>
+<script src="cash-wallet.js"></script>
 <script type="module" src="cloud-admin.js"></script>
 </body>
 </html>

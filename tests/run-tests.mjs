@@ -18,8 +18,8 @@ function test(name, fn) {
 
 console.log("Running fisherman-invoices verification suite...\n");
 
-test("1. JS syntax check (cloud-admin.js, vodafone-cash.js, sw.js)", () => {
-  for (const f of ["cloud-admin.js", "vodafone-cash.js", "sw.js"]) {
+test("1. JS syntax check (cloud-admin.js, vodafone-cash.js, cash-wallet.js, sw.js)", () => {
+  for (const f of ["cloud-admin.js", "vodafone-cash.js", "cash-wallet.js", "sw.js"]) {
     execFileSync("node", ["--check", path.join(ROOT, f)], { stdio: "pipe" });
   }
 });
@@ -63,11 +63,13 @@ test("5. Delta stock computation preserves concurrent rep sales", () => {
   assert.deepEqual(repLive, { A: 15, B: 17 });
 });
 
-test("6. XSS escaping present in cloud-admin.js and vodafone-cash.js", () => {
+test("6. XSS escaping present in cloud-admin.js, vodafone-cash.js and cash-wallet.js", () => {
   const adminSrc = fs.readFileSync(path.join(ROOT, "cloud-admin.js"), "utf8");
   const vfSrc = fs.readFileSync(path.join(ROOT, "vodafone-cash.js"), "utf8");
+  const cwSrc = fs.readFileSync(path.join(ROOT, "cash-wallet.js"), "utf8");
   assert.ok(adminSrc.includes("function escHtml"), "escHtml missing in cloud-admin.js");
   assert.ok(vfSrc.includes("function escHtml"), "escHtml missing in vodafone-cash.js");
+  assert.ok(cwSrc.includes("function escHtml"), "escHtml missing in cash-wallet.js");
 });
 
 test("7. Vodafone Cash uses real CORS response check & syncs deletes to Sheet", () => {
