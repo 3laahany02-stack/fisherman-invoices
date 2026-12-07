@@ -1,7 +1,5 @@
-// Google Apps Script — محفظة فودافون كاش (شيت مستقل لكل مندوب باسمه + منع التكرار تماماً)
-// طريقة التحديث على نفس الرابط:
-// 1. الصق الكود ده مكان القديم واضغط Save
-// 2. Deploy -> Manage deployments -> أيقونة القلم (Edit) -> Version: New version -> Deploy
+// Google Apps Script — محفظة فودافون كاش
+// شيت مستقل لكل مندوب + منع التكرار تماماً + دعم حذف الحركة من الشيت عند حذفها من التطبيق
 
 function sanitizeSheetName_(name) {
   var clean = String(name || "").replace(/[\\\/\?\*\[\]\:]/g, " ").replace(/\s+/g, " ").trim();
@@ -35,28 +33,50 @@ function getOrCreateRepSheet_(ss, sheetName) {
   return sheet;
 }
 
+function findRowByTxId_(sheet, txId) {
+  if (!txId || sheet.getLastRow() <= 1) return -1;
+  var existingIds = sheet.getRange(2, 9, sheet.getLastRow() - 1, 1).getValues();
+  for (var i = 0; i < existingIds.length; i++) {
+    if (String(existingIds[i][0]).trim() === txId) {
+      return i + 2; // 1-indexed sheet row
+    }
+  }
+  return -1;
+}
+
 function doPost(e) {
   var lock = LockService.getScriptLock();
   try {
     lock.waitLock(10000);
     var data = JSON.parse(e.postData.contents);
     var ss = SpreadsheetApp.getActiveSpreadsheet();
-
-    // شيت مستقل لكل مندوب باسمه
     var repSheetName = sanitizeSheetName_(data.deviceName);
-    var sheet = getOrCreateRepSheet_(ss, repSheetName);
-
-    // منع التكرار نهائياً عن طريق عمود المعرّف (العمود 9)
     var txId = String(data.id || "").trim();
-    if (txId && sheet.getLastRow() > 1) {
-      var existingIds = sheet.getRange(2, 9, sheet.getLastRow() - 1, 1).getValues();
-      for (var i = 0; i < existingIds.length; i++) {
-        if (String(existingIds[i][0]).trim() === txId) {
+
+    // Handle delete action so sheet stays in sync when a rep deletes a row
+    if (data.action === "delete") {
+      var targetSheet = ss.getSheetByName(repSheetName);
+      if (targetSheet) {
+        var rowIdx = findRowByTxId_(targetSheet, txId);
+        if (rowIdx > 1) {
+          targetSheet.deleteRow(rowIdx);
           return ContentService
-            .createTextOutput(JSON.stringify({ ok: true, duplicate: true, sheet: repSheetName }))
+            .createTextOutput(JSON.stringify({ ok: true, deleted: true, sheet: repSheetName }))
             .setMimeType(ContentService.MimeType.JSON);
         }
       }
+      return ContentService
+        .createTextOutput(JSON.stringify({ ok: true, deleted: false, sheet: repSheetName }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    var sheet = getOrCreateRepSheet_(ss, repSheetName);
+
+    // Prevent duplicates by transaction ID (column 9)
+    if (findRowByTxId_(sheet, txId) > 1) {
+      return ContentService
+        .createTextOutput(JSON.stringify({ ok: true, duplicate: true, sheet: repSheetName }))
+        .setMimeType(ContentService.MimeType.JSON);
     }
 
     var typeAr = data.type === "receive" ? "استلام (+)" : "إرسال (-)";
@@ -88,6 +108,6 @@ function doPost(e) {
 
 function doGet() {
   return ContentService
-    .createTextOutput(JSON.stringify({ ok: true, service: "Vodafone Cash Wallet Sync (Per-Rep Sheets)" }))
+    .createTextOutput(JSON.stringify({ ok: true, service: "Vodafone Cash Wallet Sync (Per-Rep + Delete)" }))
     .setMimeType(ContentService.MimeType.JSON);
 }

@@ -1,13 +1,21 @@
-// Firebase Real-Time Sync + Admin Control Panel for Sayyad Invoices
+// Firebase Real-Time Sync + Secure Admin Control Panel (Firebase Auth + Delta Impersonation)
 // Loaded as ES module; fails gracefully when offline so core app is never affected.
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {
+  getAuth,
+  signInAnonymously,
+  signInWithEmailAndPassword,
+  signOut,
+  onAuthStateChanged
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
   getFirestore,
   doc,
   setDoc,
   addDoc,
   updateDoc,
+  deleteDoc,
   collection,
   query,
   where,
@@ -15,8 +23,7 @@ import {
   limit,
   onSnapshot,
   serverTimestamp,
-  getDoc,
-  getDocs
+  getDoc
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const firebaseConfig = {
@@ -29,28 +36,58 @@ const firebaseConfig = {
   measurementId: "G-S6MGWF2QPF"
 };
 
-const DEFAULT_ADMIN_PIN = "752022";
+// Persisted in localStorage (NOT sessionStorage) so closing the tab NEVER loses admin's own data!
 const IMP_ID_KEY = "__IMPERSONATING_DEVICE_ID__";
 const IMP_NAME_KEY = "__IMPERSONATING_NAME__";
 const IMP_BACKUP_KEY = "__ADMIN_ORIGINAL_BACKUP__";
+const IMP_INITIAL_STOCK_KEY = "__IMP_INITIAL_STOCK__";
 
 let db = null;
+let auth = null;
 let myDeviceId = null;
+let isAdminUser = false;
 let syncTimer = null;
 let unsubPending = null;
 let unsubDevices = null;
 let unsubUserPushes = null;
 let allDevicesCache = [];
 let selectedDeviceId = null;
-let adminUnlocked = false;
 let pendingDraftItems = []; // [{name, qty}]
 
+export function escHtml(str) {
+  return String(str == null ? "" : str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function getBridge() {
+  return window.__SAYYAD_BRIDGE__ || null;
+}
+
 function getImpersonatedId() {
-  return sessionStorage.getItem(IMP_ID_KEY) || null;
+  return localStorage.getItem(IMP_ID_KEY) || null;
 }
 
 function getImpersonatedName() {
-  return sessionStorage.getItem(IMP_NAME_KEY) || "";
+  return localStorage.getItem(IMP_NAME_KEY) || "";
+}
+
+function computeStockDelta(initialStock, currentStock) {
+  const delta = {};
+  const keys = new Set([
+    ...Object.keys(initialStock || {}),
+    ...Object.keys(currentStock || {})
+  ]);
+  for (const k of keys) {
+    const oldVal = parseFloat(initialStock?.[k]) || 0;
+    const newVal = parseFloat(currentStock?.[k]) || 0;
+    const diff = Math.round((newVal - oldVal) * 1000) / 1000;
+    if (diff !== 0) delta[k] = diff;
+  }
+  return delta;
 }
 
 function enterImpersonation(user) {
@@ -60,34 +97,36 @@ function enterImpersonation(user) {
     return;
   }
 
-  // Backup admin's own localStorage once before impersonating
-  if (!sessionStorage.getItem(IMP_BACKUP_KEY)) {
+  // Backup admin's own localStorage in localStorage (survives tab close / browser restart!)
+  if (!localStorage.getItem(IMP_BACKUP_KEY)) {
     const backup = {};
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (k && k !== "theme") backup[k] = localStorage.getItem(k);
+      if (k && k !== "theme" && !k.startsWith("__IMP") && k !== IMP_BACKUP_KEY) {
+        backup[k] = localStorage.getItem(k);
+      }
     }
-    sessionStorage.setItem(IMP_BACKUP_KEY, JSON.stringify(backup));
+    localStorage.setItem(IMP_BACKUP_KEY, JSON.stringify(backup));
   }
 
-  // Clear current app keys from localStorage (keep theme & admin's own device id reference in backup)
+  // Clear only app data keys (preserve backup & impersonation keys & theme)
   const keysToClear = [];
   for (let i = 0; i < localStorage.length; i++) {
     const k = localStorage.key(i);
-    if (k && k !== "theme" && (k.startsWith("local:") || k.startsWith("fisherman_") || k.startsWith("vfcash:"))) {
+    if (k && (k.startsWith("local:") || k.startsWith("fisherman_") || k.startsWith("vfcash:"))) {
       keysToClear.push(k);
     }
   }
   keysToClear.forEach((k) => localStorage.removeItem(k));
 
-  // Hydrate target user's exact state into localStorage
   const devName = user.deviceName || "مندوب";
   const invName = user.inventory || "مخزون رئيسي";
-  localStorage.setItem("fisherman_device_id", user.deviceId);
+  const stockCopy = user.stockBalances || {};
+
   localStorage.setItem("fisherman_device_name", devName);
   localStorage.setItem("fisherman_user_inventory", invName);
   localStorage.setItem("local:device-settings", JSON.stringify({ deviceName: devName, inventory: invName }));
-  localStorage.setItem("local:stock:balances", JSON.stringify(user.stockBalances || {}));
+  localStorage.setItem("local:stock:balances", JSON.stringify(stockCopy));
   localStorage.setItem("local:stock:opening_balances", JSON.stringify(user.openingBalances || {}));
 
   if (Array.isArray(user.recentInvoices)) {
@@ -108,17 +147,20 @@ function enterImpersonation(user) {
     localStorage.setItem("vfcash:transactions", JSON.stringify(user.vfCashTransactions));
   }
 
-  sessionStorage.setItem(IMP_ID_KEY, user.deviceId);
-  sessionStorage.setItem(IMP_NAME_KEY, devName);
+  localStorage.setItem(IMP_ID_KEY, user.deviceId);
+  localStorage.setItem(IMP_NAME_KEY, devName);
+  localStorage.setItem(IMP_INITIAL_STOCK_KEY, JSON.stringify(stockCopy));
   location.reload();
 }
 
 function exitImpersonation() {
-  const raw = sessionStorage.getItem(IMP_BACKUP_KEY);
+  const raw = localStorage.getItem(IMP_BACKUP_KEY);
   const keysToClear = [];
   for (let i = 0; i < localStorage.length; i++) {
     const k = localStorage.key(i);
-    if (k && k !== "theme") keysToClear.push(k);
+    if (k && (k.startsWith("local:") || k.startsWith("fisherman_") || k.startsWith("vfcash:"))) {
+      keysToClear.push(k);
+    }
   }
   keysToClear.forEach((k) => localStorage.removeItem(k));
 
@@ -130,9 +172,10 @@ function exitImpersonation() {
       }
     } catch (e) {}
   }
-  sessionStorage.removeItem(IMP_BACKUP_KEY);
-  sessionStorage.removeItem(IMP_ID_KEY);
-  sessionStorage.removeItem(IMP_NAME_KEY);
+  localStorage.removeItem(IMP_BACKUP_KEY);
+  localStorage.removeItem(IMP_ID_KEY);
+  localStorage.removeItem(IMP_NAME_KEY);
+  localStorage.removeItem(IMP_INITIAL_STOCK_KEY);
   location.reload();
 }
 
@@ -148,7 +191,7 @@ function renderImpersonationBanner() {
     "gap:8px;flex-wrap:wrap;font-size:13px;font-weight:800;box-shadow:0 4px 14px rgba(0,0,0,0.35);"
   ].join("");
   banner.innerHTML = `
-    <div>🎭 أنت الآن داخل حساب: <span style="text-decoration:underline;">${getImpersonatedName()}</span> — أي تعديل تعمله هنا بيتبعت لموبايله لايف!</div>
+    <div>🎭 أنت داخل حساب: <span style="text-decoration:underline;">${escHtml(getImpersonatedName())}</span> — التعديلات تُرسل كفرق (Delta) فقط بدون مسح مبيعاته!</div>
     <div style="display:flex;gap:6px;flex-wrap:wrap;">
       <button type="button" id="caImpPushNowBtn" style="background:#16a34a;color:#fff;border:none;border-radius:8px;padding:6px 12px;font-weight:800;cursor:pointer;font-size:12px;">🚀 إرسال التعديلات لموبايله الآن</button>
       <button type="button" id="caImpExitBtn" style="background:#fff;color:#991b1b;border:none;border-radius:8px;padding:6px 12px;font-weight:800;cursor:pointer;font-size:12px;">↩️ خروج والرجوع لحسابي</button>
@@ -157,59 +200,47 @@ function renderImpersonationBanner() {
   document.body.prepend(banner);
   document.getElementById("caImpExitBtn").onclick = exitImpersonation;
   document.getElementById("caImpPushNowBtn").onclick = async () => {
-    await pushImpersonatedStateToUser();
-    getBridge()?.showToast("🚀 تم إرسال كل التعديلات لموبايل المندوب بنجاح!");
+    const sent = await pushImpersonatedDeltaToUser();
+    if (sent) getBridge()?.showToast("🚀 تم إرسال فروق المخزون لموبايل المندوب بأمان!");
+    else getBridge()?.showToast("لا توجد تعديلات جديدة في المخزون لإرسالها");
   };
 }
 
-async function pushImpersonatedStateToUser() {
+async function pushImpersonatedDeltaToUser() {
   const impId = getImpersonatedId();
   const b = getBridge();
-  if (!db || !impId || !b) return;
+  if (!db || !impId || !b || !isAdminUser) return false;
   try {
-    const stockBalances = { ...(b.getStockBalances() || {}) };
-    const openingBalances = { ...(b.getOpeningBalances() || {}) };
-    const vfOpeningSet = localStorage.getItem("vfcash:opening_set") === "1";
-    const vfOpening = window.__SAYYAD_VFCASH__ ? window.__SAYYAD_VFCASH__.getOpening() : 0;
-    const vfTxs = window.__SAYYAD_VFCASH__ ? window.__SAYYAD_VFCASH__.getTransactions() : [];
+    const currentStock = { ...(b.getStockBalances() || {}) };
+    let initialStock = {};
+    try { initialStock = JSON.parse(localStorage.getItem(IMP_INITIAL_STOCK_KEY) || "{}"); } catch (e) {}
+
+    const delta = computeStockDelta(initialStock, currentStock);
+    if (Object.keys(delta).length === 0) return false;
 
     await addDoc(collection(db, "devices", impId, "stock_pushes"), {
-      kind: "full_state_sync",
-      mode: "set",
-      items: stockBalances,
-      openingBalances,
-      vfCashOpeningSet: vfOpeningSet,
-      vfCashOpening: vfOpening,
-      vfCashTransactions: vfTxs.slice(0, 60),
-      note: "تحديث مباشر من لوحة الإدارة",
+      kind: "delta_stock_sync",
+      mode: "add",
+      items: delta,
+      note: "تعديل مخزون من الإدارة",
       status: "pending",
       createdAt: serverTimestamp(),
       createdAtMs: Date.now()
     });
-    await syncMySnapshotNow();
+
+    // Advance baseline so we never re-send the same delta twice
+    localStorage.setItem(IMP_INITIAL_STOCK_KEY, JSON.stringify(currentStock));
+    return true;
   } catch (e) {
-    console.warn("[CloudSync] Impersonation push error:", e);
+    console.warn("[CloudSync] Delta push error:", e);
+    return false;
   }
-}
-
-function getBridge() {
-  return window.__SAYYAD_BRIDGE__ || null;
-}
-
-function getOrCreateDeviceId() {
-  let id = localStorage.getItem("fisherman_device_id");
-  if (!id) {
-    id = "dev_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 8);
-    try { localStorage.setItem("fisherman_device_id", id); } catch (e) {}
-  }
-  return id;
 }
 
 function stripHeavyFields(arr, maxCount) {
   if (!Array.isArray(arr)) return [];
   return arr.slice(0, maxCount).map((obj) => {
     const copy = { ...obj };
-    // Avoid huge base64 images inside Firestore snapshots
     if (copy.receiptImage && copy.receiptImage.length > 500) copy.receiptImage = "[image]";
     if (copy.image && copy.image.length > 500) copy.image = "[image]";
     return copy;
@@ -218,7 +249,7 @@ function stripHeavyFields(arr, maxCount) {
 
 async function syncMySnapshotNow() {
   const b = getBridge();
-  if (!db || !myDeviceId || !b) return;
+  if (!db || !myDeviceId || !b || getImpersonatedId()) return;
   try {
     const deviceName = b.getDeviceName() || "جهاز بدون اسم";
     const inventory = b.getUserInventory() || "مخزون رئيسي";
@@ -233,8 +264,7 @@ async function syncMySnapshotNow() {
       if (!isNaN(n)) totalDozens += n;
     }
 
-    const ref = doc(db, "devices", myDeviceId);
-    await setDoc(ref, {
+    await setDoc(doc(db, "devices", myDeviceId), {
       deviceId: myDeviceId,
       deviceName,
       inventory,
@@ -262,13 +292,12 @@ function scheduleSync() {
   if (!db) return;
   clearTimeout(syncTimer);
   syncTimer = setTimeout(() => {
-    if (getImpersonatedId()) pushImpersonatedStateToUser();
+    if (getImpersonatedId()) pushImpersonatedDeltaToUser();
     else syncMySnapshotNow();
   }, 1200);
 }
 
 function listenForIncomingStockPushes() {
-  // Never consume pending pushes meant for the real user while admin is impersonating them!
   if (!db || !myDeviceId || getImpersonatedId()) return;
   if (unsubPending) { unsubPending(); unsubPending = null; }
   const pushesRef = collection(db, "devices", myDeviceId, "stock_pushes");
@@ -306,16 +335,6 @@ function listenForIncomingStockPushes() {
         }
       }
 
-      if (data.kind === "full_state_sync") {
-        if (data.vfCashOpeningSet) {
-          localStorage.setItem("vfcash:opening_balance", String(data.vfCashOpening ?? 0));
-          localStorage.setItem("vfcash:opening_set", "1");
-        }
-        if (Array.isArray(data.vfCashTransactions)) {
-          localStorage.setItem("vfcash:transactions", JSON.stringify(data.vfCashTransactions));
-        }
-      }
-
       if (data.note) lastNote = data.note;
       appliedAny = true;
 
@@ -333,7 +352,7 @@ function listenForIncomingStockPushes() {
     if (appliedAny) {
       await b.saveStockBalances();
       b.refreshStockUI();
-      b.showToast(`📦 تم تحديث بياناتك من الإدارة${lastNote ? " (" + lastNote + ")" : ""} ✅`);
+      b.showToast(`📦 تم تحديث ${totalItemsApplied} صنف من الإدارة${lastNote ? " (" + lastNote + ")" : ""} ✅`);
       syncMySnapshotNow();
     }
   }, (err) => {
@@ -342,7 +361,88 @@ function listenForIncomingStockPushes() {
 }
 
 // =========================================================================
-// ADMIN PANEL UI
+// ATOMIC UNIQUE REP NAME CHECK & RESERVATION (rep_names/{normName})
+// =========================================================================
+async function checkAndReserveRepName(candidateName) {
+  const b = getBridge();
+  if (!db || !b || !myDeviceId) return { taken: false, offline: true };
+  try {
+    const norm = b.normAr(candidateName).replace(/[\/\.#$\[\]]/g, "_");
+    if (!norm) return { taken: false };
+    const ref = doc(db, "rep_names", norm);
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      const ownerUid = snap.data().ownerUid;
+      if (ownerUid && ownerUid !== myDeviceId) {
+        return { taken: true, existingName: snap.data().deviceName || candidateName };
+      }
+    }
+    // Release previous name if this device changed its name
+    const prevName = b.getDeviceName();
+    if (prevName) {
+      const prevNorm = b.normAr(prevName).replace(/[\/\.#$\[\]]/g, "_");
+      if (prevNorm && prevNorm !== norm) {
+        deleteDoc(doc(db, "rep_names", prevNorm)).catch(() => {});
+      }
+    }
+    await setDoc(ref, {
+      ownerUid: myDeviceId,
+      deviceName: candidateName,
+      updatedAt: serverTimestamp()
+    }, { merge: true });
+    return { taken: false };
+  } catch (e) {
+    // If permission denied on create, another user already owns that doc
+    if (e && String(e.code || "").includes("permission-denied")) {
+      return { taken: true, existingName: candidateName };
+    }
+    return { taken: false, offline: true };
+  }
+}
+
+// =========================================================================
+// FULL LOCAL JSON BACKUP & RESTORE (protects reps if browser cache clears)
+// =========================================================================
+function exportFullLocalBackup() {
+  const dump = { exportedAt: new Date().toISOString(), app: "fisherman-invoices", data: {} };
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (k && (k.startsWith("local:") || k.startsWith("fisherman_") || k.startsWith("vfcash:"))) {
+      dump.data[k] = localStorage.getItem(k);
+    }
+  }
+  const blob = new Blob([JSON.stringify(dump, null, 2)], { type: "application/json;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `sayyad_backup_${new Date().toLocaleDateString("en-CA")}.json`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+  getBridge()?.showToast("تم تنزيل نسخة احتياطية كاملة من بياناتك ✅");
+}
+
+async function importFullLocalBackup(file) {
+  if (!file) return;
+  try {
+    const txt = await file.text();
+    const parsed = JSON.parse(txt);
+    if (!parsed || parsed.app !== "fisherman-invoices" || typeof parsed.data !== "object") {
+      getBridge()?.showToast("⚠️ ملف النسخة الاحتياطية غير صالح");
+      return;
+    }
+    if (!confirm("سيتم استعادة جميع الفواتير والمخزون وفودافون كاش من هذا الملف. متأكد؟")) return;
+    for (const [k, v] of Object.entries(parsed.data)) {
+      if (k.startsWith("local:") || k.startsWith("fisherman_") || k.startsWith("vfcash:")) {
+        localStorage.setItem(k, v);
+      }
+    }
+    location.reload();
+  } catch (e) {
+    getBridge()?.showToast("⚠️ تعذّر قراءة ملف النسخة الاحتياطية");
+  }
+}
+
+// =========================================================================
+// ADMIN PANEL UI (Firebase Email/Password Auth + XSS-Safe Rendering)
 // =========================================================================
 function injectAdminModal() {
   if (document.getElementById("cloudAdminModal")) return;
@@ -395,7 +495,6 @@ function injectAdminModal() {
       background: var(--surface, #fff); color: var(--ink, #111); cursor: pointer; font-weight: 700; font-size: 13px;
     }
     .ca-btn.primary { background: var(--brand, #0E6B5C); color: #fff; border: none; }
-    .ca-btn.danger { background: #ef4444; color: #fff; border: none; }
     .ca-input {
       padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line, #cbd5e1);
       background: var(--surface, #fff); color: var(--ink, #111); font-size: 13px;
@@ -412,9 +511,14 @@ function injectAdminModal() {
   modal.innerHTML = `
     <div class="ca-box">
       <div class="ca-head">
-        <h3>👑 لوحة الإدارة ومتابعة المندوبين (لايف)</h3>
-        <div style="display:flex;gap:8px;align-items:center;">
-          <button type="button" class="ca-btn" id="caSyncNowBtn" title="تحديث بيانات هذا الجهاز للسحابة">🔄 مزامنة جهازي</button>
+        <h3>👑 لوحة الإدارة ومتابعة المندوبين</h3>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+          <button type="button" class="ca-btn" id="caBackupBtn" title="تنزيل نسخة احتياطية كاملة JSON">💾 نسخة احتياطية</button>
+          <label class="ca-btn" style="cursor:pointer;" title="استعادة نسخة احتياطية JSON">
+            📂 استعادة
+            <input type="file" id="caRestoreInput" accept=".json" style="display:none;" />
+          </label>
+          <button type="button" class="ca-btn" id="caSyncNowBtn">🔄 مزامنة</button>
           <button type="button" class="ca-btn" id="caCloseBtn">✕ إغلاق</button>
         </div>
       </div>
@@ -424,9 +528,11 @@ function injectAdminModal() {
   document.body.appendChild(modal);
 
   document.getElementById("caCloseBtn").onclick = closeAdminModal;
+  document.getElementById("caBackupBtn").onclick = exportFullLocalBackup;
+  document.getElementById("caRestoreInput").onchange = (e) => importFullLocalBackup(e.target.files?.[0]);
   document.getElementById("caSyncNowBtn").onclick = async () => {
     await syncMySnapshotNow();
-    getBridge()?.showToast("تمت مزامنة بيانات جهازك مع السحابة ✅");
+    getBridge()?.showToast("تمت مزامنة بيانات جهازك ✅");
   };
   modal.addEventListener("click", (e) => { if (e.target === modal) closeAdminModal(); });
 }
@@ -434,12 +540,12 @@ function injectAdminModal() {
 function openAdminModal() {
   injectAdminModal();
   document.getElementById("cloudAdminModal").classList.add("open");
-  if (!db) {
-    document.getElementById("caBody").innerHTML = `<p style="color:#ef4444;font-weight:700;">⚠️ تعذّر الاتصال بـ Firebase — تأكد من وجود اتصال بالإنترنت.</p>`;
+  if (!db || !auth) {
+    document.getElementById("caBody").innerHTML = `<p style="color:#ef4444;font-weight:700;">⚠️ تعذّر الاتصال بـ Firebase — تأكد من الاتصال بالإنترنت.</p>`;
     return;
   }
-  if (!adminUnlocked) {
-    renderPinScreen();
+  if (!isAdminUser) {
+    renderAdminLoginScreen();
   } else {
     startDevicesListener();
     renderDevicesList();
@@ -452,39 +558,43 @@ function closeAdminModal() {
   if (unsubUserPushes) { unsubUserPushes(); unsubUserPushes = null; }
 }
 
-async function getAdminPin() {
-  try {
-    const snap = await getDoc(doc(db, "config", "admin"));
-    if (snap.exists() && snap.data().pin) return String(snap.data().pin);
-  } catch (e) {}
-  return DEFAULT_ADMIN_PIN;
-}
-
-function renderPinScreen() {
+function renderAdminLoginScreen() {
   const body = document.getElementById("caBody");
   body.innerHTML = `
-    <div style="max-width:340px;margin:28px auto;text-align:center;">
+    <div style="max-width:360px;margin:24px auto;text-align:center;">
       <div style="font-size:38px;margin-bottom:8px;">🔐</div>
-      <h4 style="margin:0 0 12px;">أدخل رمز الإدارة (PIN)</h4>
-      <input type="password" id="caPinInput" class="ca-input" placeholder="أدخل الرمز..." style="width:100%;text-align:center;font-size:18px;margin-bottom:10px;" />
-      <button type="button" class="ca-btn primary" id="caPinSubmit" style="width:100%;">دخول لوحة الإدارة</button>
-      <div id="caPinErr" style="color:#ef4444;font-size:12px;margin-top:8px;"></div>
+      <h4 style="margin:0 0 6px;">تسجيل دخول الإدارة (Firebase Auth)</h4>
+      <p style="font-size:12px;opacity:0.75;margin:0 0 14px;">دخول آمن بحساب الأدمن الخاص بك</p>
+      <input type="email" id="caEmailInput" class="ca-input" placeholder="الإيميل..." style="width:100%;margin-bottom:8px;direction:ltr;" />
+      <input type="password" id="caPassInput" class="ca-input" placeholder="كلمة المرور..." style="width:100%;margin-bottom:10px;direction:ltr;" />
+      <button type="button" class="ca-btn primary" id="caLoginBtn" style="width:100%;">دخول لوحة الإدارة</button>
+      <div id="caLoginErr" style="color:#ef4444;font-size:12px;margin-top:8px;"></div>
     </div>
   `;
-  const inp = document.getElementById("caPinInput");
-  setTimeout(() => inp.focus(), 60);
-  const submit = async () => {
-    const expected = await getAdminPin();
-    if (inp.value.trim() === expected) {
-      adminUnlocked = true;
+  const emailEl = document.getElementById("caEmailInput");
+  const passEl = document.getElementById("caPassInput");
+  setTimeout(() => emailEl.focus(), 60);
+
+  const doLogin = async () => {
+    const email = emailEl.value.trim();
+    const pass = passEl.value;
+    const errEl = document.getElementById("caLoginErr");
+    if (!email || !pass) {
+      errEl.textContent = "⚠️ أدخل الإيميل وكلمة المرور";
+      return;
+    }
+    errEl.textContent = "جاري التحقق...";
+    try {
+      await signInWithEmailAndPassword(auth, email, pass);
+      isAdminUser = true;
       startDevicesListener();
       renderDevicesList();
-    } else {
-      document.getElementById("caPinErr").textContent = "❌ الرمز غير صحيح";
+    } catch (e) {
+      errEl.textContent = "❌ بيانات الدخول غير صحيحة (تأكد من تفعيل Email/Password وإضافة حسابك في Firebase Auth)";
     }
   };
-  document.getElementById("caPinSubmit").onclick = submit;
-  inp.onkeydown = (e) => { if (e.key === "Enter") submit(); };
+  document.getElementById("caLoginBtn").onclick = doLogin;
+  passEl.onkeydown = (e) => { if (e.key === "Enter") doLogin(); };
 }
 
 function startDevicesListener() {
@@ -492,13 +602,15 @@ function startDevicesListener() {
   unsubDevices = onSnapshot(collection(db, "devices"), (snap) => {
     allDevicesCache = snap.docs.map((d) => d.data());
     allDevicesCache.sort((a, b) => (b.lastSeenMs || 0) - (a.lastSeenMs || 0));
-    if (document.getElementById("cloudAdminModal")?.classList.contains("open") && adminUnlocked) {
+    if (document.getElementById("cloudAdminModal")?.classList.contains("open") && isAdminUser) {
       if (selectedDeviceId) {
         renderUserDetail(selectedDeviceId, window.__CA_ACTIVE_TAB__ || "stock");
       } else {
         renderDevicesList();
       }
     }
+  }, (err) => {
+    console.warn("[CloudSync] Admin devices listener error:", err.message || err);
   });
 }
 
@@ -520,18 +632,18 @@ function renderDevicesList() {
     const online = d.lastSeenMs && (Date.now() - d.lastSeenMs) < 5 * 60 * 1000;
     const isMe = d.deviceId === myDeviceId;
     return `
-      <div class="ca-card" data-dev="${d.deviceId}">
+      <div class="ca-card" data-dev="${escHtml(d.deviceId)}">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
           <strong style="font-size:15px;">
-            <span class="ca-dot ${online ? "on" : "off"}"></span>${d.deviceName || "بدون اسم"} ${isMe ? "(جهازك)" : ""}
+            <span class="ca-dot ${online ? "on" : "off"}"></span>${escHtml(d.deviceName || "بدون اسم")} ${isMe ? "(جهازك)" : ""}
           </strong>
-          <span style="font-size:11px;opacity:0.7;">${fmtAgo(d.lastSeenMs)}</span>
+          <span style="font-size:11px;opacity:0.7;">${escHtml(fmtAgo(d.lastSeenMs))}</span>
         </div>
-        <div style="font-size:12px;opacity:0.85;margin-bottom:6px;">🏪 ${d.inventory || "مخزون رئيسي"}</div>
+        <div style="font-size:12px;opacity:0.85;margin-bottom:6px;">🏪 ${escHtml(d.inventory || "مخزون رئيسي")}</div>
         <div style="display:flex;gap:12px;font-size:12px;flex-wrap:wrap;">
-          <span>📦 الرصيد: <b>${d.totalDozens ?? 0}</b> دستة</span>
-          <span>📋 الفواتير: <b>${d.invoicesCount ?? 0}</b></span>
-          <span>📱 كاش: <b>${d.vfCashDebt ?? 0}</b> ج.م</span>
+          <span>📦 الرصيد: <b>${escHtml(d.totalDozens ?? 0)}</b> دستة</span>
+          <span>📋 الفواتير: <b>${escHtml(d.invoicesCount ?? 0)}</b></span>
+          <span>📱 كاش: <b>${escHtml(d.vfCashDebt ?? 0)}</b> ج.م</span>
         </div>
       </div>
     `;
@@ -539,10 +651,10 @@ function renderDevicesList() {
 
   body.innerHTML = `
     <div class="ca-row" style="justify-content:space-between;">
-      <div><strong>المندوبون والأجهزة المتصلة (${allDevicesCache.length})</strong> — اضغط على أي يوزر لعرض شاشته أو رفع كميات له:</div>
-      <button type="button" class="ca-btn" id="caChangePinBtn" style="font-size:12px;">🔑 تغيير رمز الإدارة</button>
+      <div><strong>المندوبون والأجهزة المتصلة (${allDevicesCache.length})</strong> — اضغط على أي يوزر لعرض شاشته أو الدخول بحسابه:</div>
+      <button type="button" class="ca-btn" id="caLogoutBtn" style="font-size:12px;color:#dc2626;">🚪 تسجيل خروج الإدارة</button>
     </div>
-    <div class="ca-grid">${cards || '<p style="opacity:0.7;">جاري تحميل الأجهزة... (أو اضغط "مزامنة جهازي" فوق للتجربة)</p>'}</div>
+    <div class="ca-grid">${cards || '<p style="opacity:0.7;">جاري تحميل الأجهزة...</p>'}</div>
   `;
 
   body.querySelectorAll(".ca-card").forEach((el) => {
@@ -552,11 +664,12 @@ function renderDevicesList() {
     };
   });
 
-  document.getElementById("caChangePinBtn").onclick = async () => {
-    const newPin = prompt("أدخل رمز الإدارة الجديد (4 أرقام أو أكثر):");
-    if (!newPin || newPin.trim().length < 4) return;
-    await setDoc(doc(db, "config", "admin"), { pin: newPin.trim(), updatedAt: serverTimestamp() }, { merge: true });
-    getBridge()?.showToast("تم تغيير رمز الإدارة بنجاح ✅");
+  document.getElementById("caLogoutBtn").onclick = async () => {
+    if (unsubDevices) { unsubDevices(); unsubDevices = null; }
+    isAdminUser = false;
+    await signOut(auth);
+    await signInAnonymously(auth).catch(() => {});
+    renderAdminLoginScreen();
   };
 }
 
@@ -571,14 +684,14 @@ function renderUserDetail(deviceId, activeTab = "stock") {
     <div class="ca-row" style="justify-content:space-between;">
       <div>
         <button type="button" class="ca-btn" id="caBackBtn">➡️ رجوع للقائمة</button>
-        <strong style="margin-right:10px;font-size:15px;">👤 ${user.deviceName}</strong>
-        <span style="font-size:12px;opacity:0.75;">(${user.inventory || "مخزون رئيسي"} · آخر ظهور: ${fmtAgo(user.lastSeenMs)})</span>
+        <strong style="margin-right:10px;font-size:15px;">👤 ${escHtml(user.deviceName)}</strong>
+        <span style="font-size:12px;opacity:0.75;">(${escHtml(user.inventory || "مخزون رئيسي")} · آخر ظهور: ${escHtml(fmtAgo(user.lastSeenMs))})</span>
       </div>
       <button type="button" class="ca-btn primary" id="caImpersonateBtn" style="background:linear-gradient(135deg,#b91c1c,#d97706);">🎭 الدخول بحساب هذا المندوب</button>
     </div>
     <div class="ca-tabs">
       <button type="button" class="ca-tab ${activeTab === "stock" ? "active" : ""}" data-tab="stock">📦 مخزون اليوزر (لايف)</button>
-      <button type="button" class="ca-tab ${activeTab === "invoices" ? "active" : ""}" data-tab="invoices">📋 فواتير اليوزر (${user.invoicesCount || 0})</button>
+      <button type="button" class="ca-tab ${activeTab === "invoices" ? "active" : ""}" data-tab="invoices">📋 فواتير اليوزر (${escHtml(user.invoicesCount || 0)})</button>
       <button type="button" class="ca-tab ${activeTab === "push" ? "active" : ""}" data-tab="push">🚀 رفع كميات لليوزر</button>
     </div>
     <div id="caTabContent"></div>
@@ -621,8 +734,8 @@ function renderUserStockTab(user) {
     const rows = filtered.map(([name, qty], i) => `
       <tr>
         <td>${i + 1}</td>
-        <td><b>${name}</b></td>
-        <td>${qty} دستة</td>
+        <td><b>${escHtml(name)}</b></td>
+        <td>${escHtml(qty)} دستة</td>
       </tr>
     `).join("");
     document.getElementById("caStockTableWrap").innerHTML = `
@@ -648,11 +761,11 @@ function renderUserInvoicesTab(user) {
     const itemsTxt = (inv.items || []).map((it) => `${it.name || it.product || ""} (${it.qty || 0})`).join("، ");
     return `
       <tr>
-        <td>#${inv.number || inv.id || ""}</td>
-        <td>${inv.type || ""}</td>
-        <td><b>${inv.customer || inv.party || "-"}</b></td>
-        <td>${inv.grandTotal ?? inv.total ?? 0}</td>
-        <td style="font-size:11px;max-width:280px;">${itemsTxt}</td>
+        <td>#${escHtml(inv.number || inv.id || "")}</td>
+        <td>${escHtml(inv.type || "")}</td>
+        <td><b>${escHtml(inv.customer || inv.party || "-")}</b></td>
+        <td>${escHtml(inv.grandTotal ?? inv.total ?? 0)}</td>
+        <td style="font-size:11px;max-width:280px;">${escHtml(itemsTxt)}</td>
       </tr>
     `;
   }).join("");
@@ -668,7 +781,7 @@ function renderUserPushTab(user) {
   const wrap = document.getElementById("caTabContent");
   const b = getBridge();
   const catalogNames = (b?.getProducts() || []).map((p) => p.name);
-  const optionsHtml = catalogNames.map((n) => `<option value="${n.replace(/"/g, "&quot;")}">`).join("");
+  const optionsHtml = catalogNames.map((n) => `<option value="${escHtml(n)}">`).join("");
 
   wrap.innerHTML = `
     <div style="border:1px solid var(--line,#cbd5e1);border-radius:12px;padding:12px;margin-bottom:14px;">
@@ -708,8 +821,8 @@ function renderUserPushTab(user) {
     const rows = pendingDraftItems.map((it, idx) => `
       <tr>
         <td>${idx + 1}</td>
-        <td><b>${it.name}</b></td>
-        <td>${it.qty}</td>
+        <td><b>${escHtml(it.name)}</b></td>
+        <td>${escHtml(it.qty)}</td>
         <td><button type="button" class="ca-btn" data-rm="${idx}" style="padding:2px 8px;">✕</button></td>
       </tr>
     `).join("");
@@ -743,7 +856,6 @@ function renderUserPushTab(user) {
     if (!file || typeof window.XLSX === "undefined") return;
     const buf = await file.arrayBuffer();
     const wb = window.XLSX.read(buf, { type: "array" });
-    // Prefer aggregated sheet if present, else first sheet
     const sheetName = wb.SheetNames.find((s) => s.includes("ملخص") || s.includes("مجمع")) || wb.SheetNames[0];
     const rows = window.XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { header: 1 });
     if (rows.length < 2) return;
@@ -786,6 +898,7 @@ function renderUserPushTab(user) {
     const note = document.getElementById("caPushNote").value.trim();
 
     await addDoc(collection(db, "devices", user.deviceId, "stock_pushes"), {
+      kind: "admin_push",
       mode,
       items: itemsObj,
       note,
@@ -799,7 +912,6 @@ function renderUserPushTab(user) {
     b?.showToast(`🚀 تم إرسال الكميات إلى ${user.deviceName} بنجاح!`);
   };
 
-  // Live push history for this user
   if (unsubUserPushes) unsubUserPushes();
   const q = query(
     collection(db, "devices", user.deviceId, "stock_pushes"),
@@ -822,9 +934,9 @@ function renderUserPushTab(user) {
         : `<span class="ca-badge pending">⏳ قيد الانتظار</span>`;
       return `
         <tr>
-          <td>${fmtAgo(p.createdAtMs)}</td>
-          <td>${modeLbl} · ${count} صنف</td>
-          <td>${p.note || "-"}</td>
+          <td>${escHtml(fmtAgo(p.createdAtMs))}</td>
+          <td>${escHtml(modeLbl)} · ${count} صنف</td>
+          <td>${escHtml(p.note || "-")}</td>
           <td>${badge}</td>
         </tr>
       `;
@@ -839,13 +951,11 @@ function renderUserPushTab(user) {
 }
 
 // =========================================================================
-// BOOTSTRAP
+// BOOTSTRAP (Anonymous Auth for Reps + Email/Password Auth for Admin)
 // =========================================================================
 function initCloudAdmin() {
-  myDeviceId = getOrCreateDeviceId();
   renderImpersonationBanner();
 
-  // Secret trigger: tap/click the Sayyad logo 5 times within 2.5s to open Admin Panel
   const logoTrigger = document.querySelector(".topbar-logo") || document.querySelector(".topbar-brand");
   if (logoTrigger) {
     let tapCount = 0;
@@ -864,37 +974,36 @@ function initCloudAdmin() {
 
   try {
     const app = initializeApp(firebaseConfig);
+    auth = getAuth(app);
     db = getFirestore(app);
     window.__SAYYAD_CLOUD_SYNC__ = scheduleSync;
-    window.__SAYYAD_CHECK_REP_NAME__ = async (candidateName) => {
-      const b = getBridge();
-      if (!db || !b) return { taken: false, offline: true };
-      try {
-        const targetNorm = b.normAr(candidateName);
-        if (!targetNorm) return { taken: false };
-        const snap = await getDocs(collection(db, "devices"));
-        for (const d of snap.docs) {
-          const data = d.data();
-          if (!data || d.id === myDeviceId) continue;
-          if (b.normAr(data.deviceName || "") === targetNorm) {
-            return { taken: true, existingName: data.deviceName };
-          }
+    window.__SAYYAD_CHECK_REP_NAME__ = checkAndReserveRepName;
+
+    onAuthStateChanged(auth, async (fbUser) => {
+      if (!fbUser) {
+        try {
+          await signInAnonymously(auth);
+        } catch (e) {
+          console.warn("[CloudSync] Anonymous auth skipped (enable Anonymous sign-in in Firebase Auth):", e.message || e);
         }
-        return { taken: false };
-      } catch (e) {
-        return { taken: false, offline: true };
+        return;
       }
-    };
 
-    // Initial snapshot + live listener for incoming stock pushes
-    setTimeout(() => {
-      syncMySnapshotNow();
-      listenForIncomingStockPushes();
-    }, 1500);
+      myDeviceId = fbUser.uid;
+      isAdminUser = !fbUser.isAnonymous;
 
-    // Periodic heartbeat every 90s while tab is active
+      if (!getImpersonatedId()) {
+        setTimeout(() => {
+          syncMySnapshotNow();
+          listenForIncomingStockPushes();
+        }, 1200);
+      }
+    });
+
     setInterval(() => {
-      if (document.visibilityState === "visible") syncMySnapshotNow();
+      if (document.visibilityState === "visible" && myDeviceId && !getImpersonatedId()) {
+        syncMySnapshotNow();
+      }
     }, 90000);
   } catch (e) {
     console.warn("[CloudSync] Firebase init failed (offline?):", e);
@@ -906,4 +1015,3 @@ if (document.readyState === "loading") {
 } else {
   initCloudAdmin();
 }
-

@@ -14,6 +14,15 @@
   const syncingIds = new Set();
   let isSavingBatch = false;
 
+  function escHtml(str) {
+    return String(str == null ? "" : str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
   function getSheetUrl() {
     return DEFAULT_VFCASH_SHEET_URL;
   }
@@ -75,13 +84,17 @@
     if (tx.synced || syncingIds.has(tx.id)) return { ok: true };
     syncingIds.add(tx.id);
     try {
-      await fetch(url, {
+      const resp = await fetch(url, {
         method: "POST",
-        mode: "no-cors",
+        redirect: "follow",
         headers: { "Content-Type": "text/plain;charset=utf-8" },
         body: JSON.stringify(tx)
       });
-      // Mark synced in the live array (even if loadTransactions() ran meanwhile)
+      if (!resp.ok) return { ok: false };
+      let data = null;
+      try { data = await resp.json(); } catch (_) {}
+      if (!data || data.ok !== true) return { ok: false };
+
       tx.synced = true;
       const found = vfTransactions.find((t) => t.id === tx.id);
       if (found) found.synced = true;
@@ -91,6 +104,28 @@
       return { ok: false };
     } finally {
       syncingIds.delete(tx.id);
+    }
+  }
+
+  async function deleteTxFromSheet(tx) {
+    const url = getSheetUrl();
+    if (!url || !tx || !tx.id) return false;
+    try {
+      const resp = await fetch(url, {
+        method: "POST",
+        redirect: "follow",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({
+          action: "delete",
+          id: tx.id,
+          deviceName: tx.deviceName || window.__SAYYAD_BRIDGE__?.getDeviceName() || ""
+        })
+      });
+      if (!resp.ok) return false;
+      const data = await resp.json().catch(() => null);
+      return !!(data && data.ok);
+    } catch (e) {
+      return false;
     }
   }
 
@@ -293,26 +328,31 @@
           <div style="flex:1;min-width:0;">
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px;">
               <span class="vf-tx-badge ${isRec ? "receive" : "send"}">${isRec ? "📥 استلام" : "📤 إرسال"}</span>
-              <strong style="font-size:14px;">${tx.note}</strong>
+              <strong style="font-size:14px;">${escHtml(tx.note)}</strong>
             </div>
             <div style="font-size:11px;opacity:0.72;">
-              ${tx.dateStr} · ${tx.timeStr} · ${tx.synced ? "✅ مرحّل للشيت" : "⏳ محلي فقط"}
+              ${escHtml(tx.dateStr)} · ${escHtml(tx.timeStr)} · ${tx.synced ? "✅ مرحّل للشيت" : "⏳ لم يُرحّل بعد"}
             </div>
           </div>
           <div style="text-align:left;display:flex;align-items:center;gap:8px;">
             <div class="vf-tx-amt ${isRec ? "receive" : "send"}">${isRec ? "+" : "-"}${fmtNum(tx.amount)}</div>
-            <button type="button" class="icon-btn vf-del-btn" data-id="${tx.id}" title="حذف الحركة" style="padding:4px 8px;font-size:12px;">🗑️</button>
+            <button type="button" class="icon-btn vf-del-btn" data-id="${escHtml(tx.id)}" title="حذف الحركة" style="padding:4px 8px;font-size:12px;">🗑️</button>
           </div>
         </div>
       `;
     }).join("");
 
     listEl.querySelectorAll(".vf-del-btn").forEach((btn) => {
-      btn.onclick = () => {
-        if (!confirm("هل تريد حذف هذه الحركة من المحفظة؟")) return;
+      btn.onclick = async () => {
+        if (!confirm("هل تريد حذف هذه الحركة من المحفظة ومن شيت جوجل؟")) return;
+        const targetTx = vfTransactions.find((t) => t.id === btn.dataset.id);
         vfTransactions = vfTransactions.filter((t) => t.id !== btn.dataset.id);
         saveTransactions();
         renderVfCashScreen();
+        if (targetTx && targetTx.synced) {
+          const ok = await deleteTxFromSheet(targetTx);
+          window.__SAYYAD_BRIDGE__?.showToast(ok ? "تم حذف الحركة من المحفظة والشيت ✅" : "تم الحذف محلياً (تعذّر الحذف من الشيت)");
+        }
       };
     });
   }
