@@ -2873,6 +2873,12 @@ async function renderInvoiceList(){
   const wrap = document.getElementById('invoiceListWrap');
   wrap.innerHTML = `<div class="empty-state">جارِ التحميل...</div>`;
   cachedInvoicesList = await listInvoices();
+  const exportBtn = document.getElementById('exportAllBtn');
+  if(exportBtn){
+    exportBtn.textContent = cachedInvoicesList.length > 0
+      ? `📥 تصدير الكل (${cachedInvoicesList.length})`
+      : '📥 تصدير الكل';
+  }
   const inp = document.getElementById('invoiceCustomerSearchInput');
   if(inp && inp.value !== (invoiceFilterExactCustomer || invoiceFilterQuery)){
     inp.value = invoiceFilterExactCustomer || invoiceFilterQuery;
@@ -2895,6 +2901,7 @@ document.getElementById('exportAllBtn').addEventListener('click', async ()=>{
       return;
     }
     const json = JSON.stringify(invoices, null, 2);
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
     const dateStr = new Date().toISOString().slice(0,10);
     const arabicFileName = `فواتير_الصياد_${dateStr}.json`;
     const safeAsciiName = `sayad_invoices_${dateStr}.json`;
@@ -2909,11 +2916,11 @@ document.getElementById('exportAllBtn').addEventListener('click', async ()=>{
           }]
         });
         const writable = await handle.createWritable();
-        await writable.write(json);
+        await writable.write(blob);
         await writable.close();
-        showToast(`✅ تم تصدير ${invoices.length} فاتورة`);
+        showToast(`✅ تم تصدير كل الفواتير (${invoices.length} فاتورة)`);
         btn.disabled = false;
-        btn.textContent = origText;
+        btn.textContent = `📥 تصدير الكل (${invoices.length})`;
         return;
       } catch(err) {
         if (err.name === 'AbortError') {
@@ -2924,19 +2931,24 @@ document.getElementById('exportAllBtn').addEventListener('click', async ()=>{
       }
     }
 
+    const blobUrl = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = 'data:application/json;charset=utf-8,' + encodeURIComponent(json);
+    a.href = blobUrl;
     a.download = safeAsciiName;
     document.body.appendChild(a);
     a.click();
-    setTimeout(() => { if (a.parentNode) document.body.removeChild(a); }, 1000);
-    showToast(`✅ تم تصدير ${invoices.length} فاتورة`);
+    setTimeout(() => {
+      if (a.parentNode) document.body.removeChild(a);
+      URL.revokeObjectURL(blobUrl);
+    }, 5000);
+    showToast(`✅ تم تصدير كل الفواتير (${invoices.length} فاتورة)`);
+    btn.textContent = `📥 تصدير الكل (${invoices.length})`;
   } catch(e) {
     console.error(e);
     showToast('❌ حصلت مشكلة في التصدير');
+    btn.textContent = origText;
   }
   btn.disabled = false;
-  btn.textContent = origText;
 });
 
 /* ================= RECEIPT VIEW ================= */

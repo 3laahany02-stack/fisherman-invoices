@@ -244,14 +244,21 @@ async function pushImpersonatedDeltaToUser() {
   }
 }
 
-function stripHeavyFields(arr, maxCount) {
+function stripHeavyFields(arr, maxCount, maxBytes = 700000) {
   if (!Array.isArray(arr)) return [];
-  return arr.slice(0, maxCount).map((obj) => {
-    const copy = { ...obj };
+  const out = [];
+  let totalBytes = 2;
+  const limit = Math.min(arr.length, maxCount);
+  for (let i = 0; i < limit; i++) {
+    const copy = { ...arr[i] };
     if (copy.receiptImage && copy.receiptImage.length > 500) copy.receiptImage = "[image]";
     if (copy.image && copy.image.length > 500) copy.image = "[image]";
-    return copy;
-  });
+    const size = JSON.stringify(copy).length + 1;
+    if (out.length > 0 && totalBytes + size > maxBytes) break;
+    out.push(copy);
+    totalBytes += size;
+  }
+  return out;
 }
 
 async function syncMySnapshotNow() {
@@ -279,9 +286,9 @@ async function syncMySnapshotNow() {
       openingBalances,
       totalDozens: Math.round(totalDozens * 100) / 100,
       invoicesCount: invoices.length,
-      recentInvoices: stripHeavyFields(invoices, 35),
+      recentInvoices: stripHeavyFields(invoices, 2000, 700000),
       paymentsCount: payments.length,
-      recentPayments: stripHeavyFields(payments, 25),
+      recentPayments: stripHeavyFields(payments, 500, 120000),
       vfCashDebt: window.__SAYYAD_VFCASH__ ? window.__SAYYAD_VFCASH__.getDebt() : 0,
       vfCashCount: window.__SAYYAD_VFCASH__ ? window.__SAYYAD_VFCASH__.getTransactions().length : 0,
       vfCashOpeningSet: localStorage.getItem("vfcash:opening_set") === "1",
