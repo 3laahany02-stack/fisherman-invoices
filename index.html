@@ -867,6 +867,17 @@
         <button class="icon-btn" id="backToNewBtn">فاتورة جديدة +</button>
       </div>
     </div>
+    <div class="inv-search-bar" style="margin-top:12px;">
+      <div class="area-field" style="position:relative;">
+        <input type="text" id="invoiceCustomerSearchInput" class="stock-search-input" autocomplete="off" placeholder="🔍 بحث أو فلترة باسم العميل..." style="padding-left:36px;">
+        <button type="button" id="invoiceCustomerClearBtn" title="مسح الفلتر" style="display:none;position:absolute;left:8px;top:50%;transform:translateY(-50%);background:var(--surface-subtle);border:1px solid var(--line);color:var(--ink-soft);width:24px;height:24px;border-radius:50%;cursor:pointer;font-size:12px;line-height:1;align-items:center;justify-content:center;">✕</button>
+        <div class="area-dropdown" id="invoiceCustomerDropdown"></div>
+      </div>
+      <div id="invoiceFilterSummary" style="display:none;margin-top:8px;padding:8px 12px;background:var(--brand-light);border:1px solid var(--line);border-radius:var(--radius-sm);font-size:12.5px;font-weight:700;color:var(--brand-ink);align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
+        <span id="invoiceFilterSummaryText"></span>
+        <button type="button" id="invoiceFilterShowAllBtn" style="background:var(--surface);border:1px solid var(--line);color:var(--ink);border-radius:6px;padding:3px 10px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;">عرض كل الفواتير</button>
+      </div>
+    </div>
   </section>
   <section id="invoiceListWrap"></section>
 </div>
@@ -2699,16 +2710,117 @@ const bindNewInvBtn = (btnId) => {
 bindNewInvBtn('newInvoiceFromReceiptBtn');
 bindNewInvBtn('newInvoiceFromReceiptBtnBottom');
 
-async function renderInvoiceList(){
+let invoiceFilterQuery = "";
+let invoiceFilterExactCustomer = "";
+let cachedInvoicesList = [];
+
+function escInvHtml(str){
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function getInvoiceCustomerStats(invoices){
+  const map = new Map();
+  invoices.forEach(inv => {
+    if(inv.type === 'transfer') return;
+    const raw = (inv.party || "").trim();
+    if(!raw) return;
+    const key = normAr(raw);
+    if(!map.has(key)){
+      map.set(key, { name: raw, key, count: 0 });
+    }
+    map.get(key).count += 1;
+  });
+  return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+}
+
+function renderInvoiceCustomerDropdown(filterText = ""){
+  const dropdown = document.getElementById('invoiceCustomerDropdown');
+  if(!dropdown) return;
+  const stats = getInvoiceCustomerStats(cachedInvoicesList);
+  const nq = normAr(filterText);
+  const filtered = nq ? stats.filter(c => c.key.includes(nq)) : stats;
+  if(filtered.length === 0){
+    dropdown.innerHTML = `<div class="area-option" style="color:var(--ink-soft);cursor:default;">لا يوجد عميل مطابق</div>`;
+    return;
+  }
+  dropdown.innerHTML = filtered.map(c =>
+    `<div class="area-option" data-customer="${escInvHtml(c.name)}" style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+      <span>${escInvHtml(c.name)}</span>
+      <span style="font-size:11px;background:var(--surface-subtle);color:var(--ink-soft);border:1px solid var(--line);padding:1px 7px;border-radius:999px;font-weight:700;">${c.count} فاتورة</span>
+    </div>`
+  ).join("");
+  dropdown.querySelectorAll('.area-option[data-customer]').forEach(opt => {
+    opt.addEventListener('mousedown', e => {
+      e.preventDefault();
+      const name = opt.dataset.customer;
+      invoiceFilterExactCustomer = name;
+      invoiceFilterQuery = name;
+      const inp = document.getElementById('invoiceCustomerSearchInput');
+      if(inp) inp.value = name;
+      dropdown.classList.remove('open');
+      renderFilteredInvoices();
+    });
+  });
+}
+
+function clearInvoiceCustomerFilter(){
+  invoiceFilterQuery = "";
+  invoiceFilterExactCustomer = "";
+  const inp = document.getElementById('invoiceCustomerSearchInput');
+  if(inp) inp.value = "";
+  const dropdown = document.getElementById('invoiceCustomerDropdown');
+  if(dropdown) dropdown.classList.remove('open');
+  renderFilteredInvoices();
+}
+
+function renderFilteredInvoices(){
   const wrap = document.getElementById('invoiceListWrap');
-  wrap.innerHTML = `<div class="empty-state">جارِ التحميل...</div>`;
-  const invoices = await listInvoices();
-  if(invoices.length===0){
+  const clearBtn = document.getElementById('invoiceCustomerClearBtn');
+  const summaryBar = document.getElementById('invoiceFilterSummary');
+  const summaryText = document.getElementById('invoiceFilterSummaryText');
+  const invoices = cachedInvoicesList;
+
+  const hasFilter = !!(invoiceFilterExactCustomer || invoiceFilterQuery.trim());
+  if(clearBtn) clearBtn.style.display = hasFilter ? 'flex' : 'none';
+
+  if(invoices.length === 0){
+    if(summaryBar) summaryBar.style.display = 'none';
     wrap.innerHTML = `<div class="empty-state">لسه مفيش فواتير محفوظة</div>`;
     return;
   }
+
+  let visible = invoices;
+  if(invoiceFilterExactCustomer){
+    const target = normAr(invoiceFilterExactCustomer);
+    visible = invoices.filter(inv => inv.type !== 'transfer' && normAr(inv.party || "") === target);
+  } else if(invoiceFilterQuery.trim()){
+    const nq = normAr(invoiceFilterQuery);
+    visible = invoices.filter(inv => inv.type !== 'transfer' && normAr(inv.party || "").includes(nq));
+  }
+
+  if(summaryBar && summaryText){
+    if(hasFilter){
+      const totalSum = visible.reduce((sum, inv) => sum + (Number(inv.total) || 0), 0);
+      const label = invoiceFilterExactCustomer ? `فواتير العميل "${invoiceFilterExactCustomer}"` : `نتائج البحث "${invoiceFilterQuery.trim()}"`;
+      summaryText.textContent = `${label} — العدد: ${visible.length} | الإجمالي: ${fmt(totalSum)}`;
+      summaryBar.style.display = 'flex';
+    } else {
+      summaryBar.style.display = 'none';
+    }
+  }
+
+  if(visible.length === 0){
+    wrap.innerHTML = `<div class="empty-state">مفيش فواتير مطابقة للعميل "${escInvHtml(invoiceFilterExactCustomer || invoiceFilterQuery.trim())}"</div>`;
+    return;
+  }
+
   wrap.innerHTML = "";
-  invoices.forEach(inv=>{
+  visible.forEach(inv=>{
     const t = typeMeta(inv.type);
     const partyText = inv.type==='transfer' ? `${inv.fromStore||'—'} ⬅️ ${inv.toStore||'—'}` : (inv.party || '—');
     const storeBadge = (inv.type!=='transfer' && inv.store) ? `<span style="font-size:10px;background:var(--brand-light);color:var(--brand);border:1px solid var(--line);padding:1px 5px;border-radius:4px;margin-left:4px;">${getInvShortName(inv.store)}</span>` : "";
@@ -2725,6 +2837,47 @@ async function renderInvoiceList(){
     el.addEventListener('click', ()=> openReceipt(inv));
     wrap.appendChild(el);
   });
+}
+
+(function initInvoiceCustomerFilter(){
+  const inp = document.getElementById('invoiceCustomerSearchInput');
+  const dropdown = document.getElementById('invoiceCustomerDropdown');
+  const clearBtn = document.getElementById('invoiceCustomerClearBtn');
+  const showAllBtn = document.getElementById('invoiceFilterShowAllBtn');
+  if(!inp || !dropdown) return;
+
+  inp.addEventListener('input', e => {
+    invoiceFilterExactCustomer = "";
+    invoiceFilterQuery = e.target.value;
+    renderInvoiceCustomerDropdown(invoiceFilterQuery);
+    dropdown.classList.add('open');
+    renderFilteredInvoices();
+  });
+
+  inp.addEventListener('focus', () => {
+    renderInvoiceCustomerDropdown(invoiceFilterExactCustomer ? "" : inp.value);
+    if(getInvoiceCustomerStats(cachedInvoicesList).length > 0){
+      dropdown.classList.add('open');
+    }
+  });
+
+  inp.addEventListener('blur', () => {
+    setTimeout(() => dropdown.classList.remove('open'), 150);
+  });
+
+  if(clearBtn) clearBtn.addEventListener('click', clearInvoiceCustomerFilter);
+  if(showAllBtn) showAllBtn.addEventListener('click', clearInvoiceCustomerFilter);
+})();
+
+async function renderInvoiceList(){
+  const wrap = document.getElementById('invoiceListWrap');
+  wrap.innerHTML = `<div class="empty-state">جارِ التحميل...</div>`;
+  cachedInvoicesList = await listInvoices();
+  const inp = document.getElementById('invoiceCustomerSearchInput');
+  if(inp && inp.value !== (invoiceFilterExactCustomer || invoiceFilterQuery)){
+    inp.value = invoiceFilterExactCustomer || invoiceFilterQuery;
+  }
+  renderFilteredInvoices();
 }
 
 /* ================= EXPORT ALL INVOICES ================= */
