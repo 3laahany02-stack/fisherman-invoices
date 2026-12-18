@@ -334,6 +334,74 @@ function listenForIncomingStockPushes() {
       const data = docSnap.data();
       if (!data || data.status !== "pending") continue;
 
+      if (data.mode === "full_restore" && data.snapshot) {
+        const snapData = data.snapshot;
+        const keysToClear = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && (k.startsWith("local:") || k.startsWith("fisherman_") || k.startsWith("vfcash:") || k.startsWith("cashwallet:"))) {
+            keysToClear.push(k);
+          }
+        }
+        keysToClear.forEach((k) => localStorage.removeItem(k));
+
+        const devName = snapData.deviceName || "مندوب";
+        const invName = snapData.inventory || "مخزون رئيسي";
+        localStorage.setItem("fisherman_device_name", devName);
+        localStorage.setItem("fisherman_user_inventory", invName);
+        localStorage.setItem("local:device-settings", JSON.stringify({ deviceName: devName, inventory: invName }));
+        localStorage.setItem("local:stock:balances", JSON.stringify(snapData.stockBalances || {}));
+        localStorage.setItem("local:stock:opening_balances", JSON.stringify(snapData.openingBalances || {}));
+
+        const counters = { sale: 0, purchase: 0, transfer: 0, return: 0 };
+        if (Array.isArray(snapData.recentInvoices)) {
+          for (const inv of snapData.recentInvoices) {
+            if (inv && inv.id) {
+              localStorage.setItem("local:invoice:" + inv.id, JSON.stringify(inv));
+              const m = String(inv.number || "").match(/(\d+)$/);
+              if (m && inv.type && counters[inv.type] !== undefined) {
+                counters[inv.type] = Math.max(counters[inv.type], parseInt(m[1], 10) || 0);
+              }
+            }
+          }
+        }
+        localStorage.setItem("local:invoice-counter", JSON.stringify(counters));
+
+        if (Array.isArray(snapData.recentPayments)) {
+          for (const pay of snapData.recentPayments) {
+            if (pay && pay.id) localStorage.setItem("local:payment:" + pay.id, JSON.stringify(pay));
+          }
+        }
+        if (snapData.vfCashOpeningSet) {
+          localStorage.setItem("vfcash:opening_balance", String(snapData.vfCashOpening ?? 0));
+          localStorage.setItem("vfcash:opening_set", "1");
+        }
+        if (Array.isArray(snapData.vfCashTransactions)) {
+          localStorage.setItem("vfcash:transactions", JSON.stringify(snapData.vfCashTransactions));
+        }
+        if (snapData.cashWalletOpeningSet) {
+          localStorage.setItem("cashwallet:opening_balance", String(snapData.cashWalletOpening ?? 0));
+          localStorage.setItem("cashwallet:opening_set", "1");
+        }
+        if (Array.isArray(snapData.cashWalletTransactions)) {
+          localStorage.setItem("cashwallet:transactions", JSON.stringify(snapData.cashWalletTransactions));
+        }
+
+        try {
+          await updateDoc(docSnap.ref, {
+            status: "applied",
+            appliedAt: serverTimestamp(),
+            appliedAtMs: Date.now()
+          });
+        } catch (err) {
+          console.warn("[CloudSync] Failed to mark restore applied:", err);
+        }
+
+        b.showToast("♻️ تم استرجاع جميع بياناتك من السحابة بنجاح! جاري تحديث الصفحة...");
+        setTimeout(() => location.reload(), 900);
+        return;
+      }
+
       if (data.items) {
         const mode = data.mode === "set" ? "set" : "add";
         const balances = b.getStockBalances();
@@ -713,6 +781,7 @@ function renderUserDetail(deviceId, activeTab = "stock") {
       <button type="button" class="ca-tab ${activeTab === "stock" ? "active" : ""}" data-tab="stock">📦 مخزون اليوزر (لايف)</button>
       <button type="button" class="ca-tab ${activeTab === "invoices" ? "active" : ""}" data-tab="invoices">📋 فواتير اليوزر (${escHtml(user.invoicesCount || 0)})</button>
       <button type="button" class="ca-tab ${activeTab === "push" ? "active" : ""}" data-tab="push">🚀 رفع كميات لليوزر</button>
+      <button type="button" class="ca-tab ${activeTab === "restore" ? "active" : ""}" data-tab="restore">♻️ استرجاع لجهاز جديد</button>
     </div>
     <div id="caTabContent"></div>
   `;
@@ -725,7 +794,97 @@ function renderUserDetail(deviceId, activeTab = "stock") {
 
   if (activeTab === "stock") renderUserStockTab(user);
   else if (activeTab === "invoices") renderUserInvoicesTab(user);
+  else if (activeTab === "restore") renderUserRestoreTab(user);
   else renderUserPushTab(user);
+}
+
+function renderUserRestoreTab(sourceUser) {
+  const wrap = document.getElementById("caTabContent");
+  const targets = allDevicesCache
+    .filter((d) => d.deviceId !== sourceUser.deviceId)
+    .sort((a, b) => (b.lastSeenMs || 0) - (a.lastSeenMs || 0));
+
+  const optionsHtml = targets.length
+    ? targets.map((d) => `<option value="${escHtml(d.deviceId)}">${escHtml(d.deviceName || "جهاز بدون اسم")} — (${escHtml(d.invoicesCount || 0)} فاتورة · آخر ظهور: ${escHtml(fmtAgo(d.lastSeenMs))})</option>`).join("")
+    : `<option value="">لا توجد أجهزة أخرى متصلة حالياً</option>`;
+
+  wrap.innerHTML = `
+    <div style="border:1px solid var(--line,#cbd5e1);border-radius:12px;padding:14px;">
+      <h4 style="margin:0 0 8px;font-size:15px;">♻️ استرجاع بيانات "${escHtml(sourceUser.deviceName)}" إلى جهاز جديد</h4>
+      <p style="font-size:12.5px;opacity:0.85;line-height:1.6;margin:0 0 12px;">
+        لو بيانات المندوب اتمسحت من موبايله أو فتح من موبايل جديد:<br>
+        1. خلي المندوب يفتح التطبيق ويكتب أي اسم مؤقت (مثلاً: <b>مؤقت</b>).<br>
+        2. اختار جهازه الجديد من القائمة تحت ودوس <b>استرجاع البيانات الآن</b>.<br>
+        3. خلال ثواني هينزل عنده اسمه الأصلي + المخزون + <b>${escHtml((sourceUser.recentInvoices || []).length)}</b> فاتورة + السدادات وفودافون كاش والنقدي تلقائياً.
+      </p>
+      <div class="ca-row" style="margin-bottom:10px;">
+        <select id="caRestoreTargetSelect" class="ca-input" style="flex:1;min-width:220px;">
+          ${optionsHtml}
+        </select>
+        <button type="button" class="ca-btn primary" id="caSendRestoreBtn" ${targets.length ? "" : "disabled"}>♻️ استرجاع البيانات الآن</button>
+      </div>
+    </div>
+  `;
+
+  const btn = document.getElementById("caSendRestoreBtn");
+  if (btn) {
+    btn.onclick = async () => {
+      const targetId = document.getElementById("caRestoreTargetSelect")?.value;
+      if (!targetId) return;
+      const targetUser = allDevicesCache.find((d) => d.deviceId === targetId);
+      const ok = confirm(`هل أنت متأكد من استرجاع كل بيانات "${sourceUser.deviceName}" إلى الجهاز "${targetUser?.deviceName || targetId}"؟\nسيتم استبدال البيانات الحالية على الجهاز المستهدف.`);
+      if (!ok) return;
+
+      btn.disabled = true;
+      btn.textContent = "جاري إرسال الاسترجاع...";
+      try {
+        const snapshot = {
+          deviceName: sourceUser.deviceName || "مندوب",
+          inventory: sourceUser.inventory || "مخزون رئيسي",
+          stockBalances: sourceUser.stockBalances || {},
+          openingBalances: sourceUser.openingBalances || {},
+          recentInvoices: stripHeavyFields(sourceUser.recentInvoices || [], 1500, 650000),
+          recentPayments: stripHeavyFields(sourceUser.recentPayments || [], 400, 100000),
+          vfCashOpeningSet: !!sourceUser.vfCashOpeningSet,
+          vfCashOpening: sourceUser.vfCashOpening ?? 0,
+          vfCashTransactions: (sourceUser.vfCashTransactions || []).slice(0, 60),
+          cashWalletOpeningSet: !!sourceUser.cashWalletOpeningSet,
+          cashWalletOpening: sourceUser.cashWalletOpening ?? 0,
+          cashWalletTransactions: (sourceUser.cashWalletTransactions || []).slice(0, 60)
+        };
+
+        await addDoc(collection(db, "devices", targetId, "stock_pushes"), {
+          mode: "full_restore",
+          snapshot,
+          note: `استرجاع بيانات ${sourceUser.deviceName || ""}`,
+          status: "pending",
+          createdAt: serverTimestamp(),
+          createdAtMs: Date.now()
+        });
+
+        // Transfer rep_names ownership to the restored target device so the name stays reserved for them
+        const b = getBridge();
+        if (b && sourceUser.deviceName) {
+          const norm = b.normAr(sourceUser.deviceName).replace(/[\/\.#$\[\]]/g, "_");
+          if (norm) {
+            await setDoc(doc(db, "rep_names", norm), {
+              ownerUid: targetId,
+              deviceName: sourceUser.deviceName,
+              updatedAt: serverTimestamp()
+            }, { merge: true }).catch(() => {});
+          }
+        }
+
+        getBridge()?.showToast(`✅ تم إرسال استرجاع كامل لبيانات "${sourceUser.deviceName}" إلى الجهاز الجديد!`);
+      } catch (e) {
+        console.error("[CloudAdmin] Restore push failed:", e);
+        alert("تعذر إرسال الاسترجاع: " + (e.message || e));
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "♻️ استرجاع البيانات الآن";
+      }
+    };
+  }
 }
 
 function renderUserStockTab(user) {
@@ -981,6 +1140,9 @@ function renderUserPushTab(user) {
 // BOOTSTRAP (Anonymous Auth for Reps + Email/Password Auth for Admin)
 // =========================================================================
 function initCloudAdmin() {
+  if (navigator.storage && typeof navigator.storage.persist === "function") {
+    navigator.storage.persist().catch(() => {});
+  }
   renderImpersonationBanner();
 
   const logoTrigger = document.querySelector(".topbar-logo") || document.querySelector(".topbar-brand");
