@@ -863,6 +863,7 @@
       <h2 class="section-title" style="margin:0;">الفواتير المحفوظة</h2>
       <div style="display:flex;gap:6px;flex-wrap:wrap;">
         <button type="button" class="icon-btn" id="retrySyncInvoicesBtn" style="display:none;background:#fef3c7;color:#92400e;border-color:#f59e0b;font-weight:800;" title="إعادة ترحيل الفواتير المعلّقة إلى جوجل شيت">🔄 ترحيل المعلّق</button>
+        <button type="button" class="icon-btn" id="openDailyReportBtn" style="font-weight:700;" title="تقرير المبيعات والتحصيل اليومي">📅 تقرير اليوم</button>
         <button type="button" class="icon-btn" id="exportExcelInvoicesBtn" style="background:var(--brand);color:#fff;border-color:var(--brand);font-weight:700;" title="تصدير كل الفواتير إلى ملف إكسيل منسّق (3 شيتات)">📊 تصدير إكسيل</button>
         <button class="icon-btn" id="exportAllBtn">📥 تصدير الكل</button>
         <button type="button" class="icon-btn" id="clearAllInvoicesBtn" style="color:var(--danger);border-color:var(--danger-border);background:var(--danger-subtle);" title="حذف وتصفير جميع الفواتير وعكس حركات المخزون">🗑️ تصفير الفواتير</button>
@@ -877,7 +878,10 @@
       </div>
       <div id="invoiceFilterSummary" style="display:none;margin-top:8px;padding:8px 12px;background:var(--brand-light);border:1px solid var(--line);border-radius:var(--radius-sm);font-size:12.5px;font-weight:700;color:var(--brand-ink);align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
         <span id="invoiceFilterSummaryText"></span>
-        <button type="button" id="invoiceFilterShowAllBtn" style="background:var(--surface);border:1px solid var(--line);color:var(--ink);border-radius:6px;padding:3px 10px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;">عرض كل الفواتير</button>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button type="button" id="openCustomerStatementBtn" style="background:var(--brand);color:#fff;border:none;border-radius:6px;padding:4px 10px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;">📄 كشف حساب العميل</button>
+          <button type="button" id="invoiceFilterShowAllBtn" style="background:var(--surface);border:1px solid var(--line);color:var(--ink);border-radius:6px;padding:3px 10px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;">عرض كل الفواتير</button>
+        </div>
       </div>
     </div>
   </section>
@@ -1231,6 +1235,37 @@
     <button type="button" class="btn btn-primary" id="saveDeviceSetupBtn" style="width:100%;height:44px;font-size:15px;font-weight:800;">
       💾 حفظ ومتابعة
     </button>
+  </div>
+</div>
+
+<!-- ============ MODAL: CUSTOMER ACCOUNT STATEMENT (كشف حساب عميل) ============ -->
+<div id="customerStatementModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.72);z-index:99990;backdrop-filter:blur(4px);align-items:flex-start;justify-content:center;padding:14px;overflow-y:auto;">
+  <div style="width:100%;max-width:560px;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:14px;box-shadow:0 20px 50px rgba(0,0,0,0.35);margin:10px auto;">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
+      <strong style="font-size:15px;color:var(--ink);">📄 كشف حساب العميل</strong>
+      <div style="display:flex;gap:6px;">
+        <button type="button" class="btn btn-primary" id="shareStatementImgBtn" style="padding:7px 12px;font-size:12.5px;">📤 مشاركة كصورة</button>
+        <button type="button" class="icon-btn" id="closeStatementModalBtn">✖️ إغلاق</button>
+      </div>
+    </div>
+    <div id="customerStatementCapture" style="background:#ffffff;color:#111827;border-radius:12px;padding:16px;border:1px solid #e5e7eb;direction:rtl;"></div>
+  </div>
+</div>
+
+<!-- ============ MODAL: DAILY REP REPORT (التقرير اليومي للمندوب) ============ -->
+<div id="dailyReportModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.72);z-index:99990;backdrop-filter:blur(4px);align-items:flex-start;justify-content:center;padding:14px;overflow-y:auto;">
+  <div style="width:100%;max-width:560px;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:14px;box-shadow:0 20px 50px rgba(0,0,0,0.35);margin:10px auto;">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <strong style="font-size:15px;color:var(--ink);">📅 التقرير اليومي</strong>
+        <input type="date" id="dailyReportDateInput" style="padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:var(--input-bg);color:var(--ink);font-family:inherit;font-size:13px;font-weight:700;">
+      </div>
+      <div style="display:flex;gap:6px;">
+        <button type="button" class="btn btn-primary" id="shareDailyReportImgBtn" style="padding:7px 12px;font-size:12.5px;">📤 مشاركة كصورة</button>
+        <button type="button" class="icon-btn" id="closeDailyReportModalBtn">✖️ إغلاق</button>
+      </div>
+    </div>
+    <div id="dailyReportCapture" style="background:#ffffff;color:#111827;border-radius:12px;padding:16px;border:1px solid #e5e7eb;direction:rtl;"></div>
   </div>
 </div>
 
@@ -3447,6 +3482,292 @@ async function shareInvoiceAsImage(btnEl){
 document.getElementById('shareImgBtn').addEventListener('click', function(){ shareInvoiceAsImage(this); });
 const shareTopBtn = document.getElementById('shareImgBtnTop');
 if(shareTopBtn) shareTopBtn.addEventListener('click', function(){ shareInvoiceAsImage(this); });
+
+/* ================= SHARED IMAGE CAPTURE HELPER ================= */
+async function shareElementAsImage(el, filePrefix, shareTitle, btnEl){
+  if(!el || typeof html2canvas !== 'function'){
+    showToast('⚠️ تعذّر تجهيز الصورة');
+    return;
+  }
+  const origText = btnEl ? btnEl.textContent : '';
+  if(btnEl){ btnEl.disabled = true; btnEl.textContent = 'جارِ التجهيز...'; }
+  try{
+    const canvas = await html2canvas(el, { scale: 2, backgroundColor: '#ffffff', useCORS: true });
+    canvas.toBlob(async blob => {
+      if(!blob){
+        showToast('❌ حصلت مشكلة في تجهيز الصورة');
+        if(btnEl){ btnEl.disabled = false; btnEl.textContent = origText; }
+        return;
+      }
+      const safeName = `${filePrefix}-${Date.now()}.png`;
+      const file = new File([blob], safeName, { type: 'image/png' });
+      if(navigator.canShare && navigator.canShare({ files: [file] })){
+        try{
+          await navigator.share({ files: [file], title: shareTitle });
+          if(btnEl){ btnEl.disabled = false; btnEl.textContent = origText; }
+          return;
+        }catch(e){}
+      }
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = safeName;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => {
+        if(a.parentNode) document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      }, 30000);
+      showToast('✅ تم تحميل الصورة بنجاح');
+      if(btnEl){ btnEl.disabled = false; btnEl.textContent = origText; }
+    }, 'image/png');
+  }catch(e){
+    console.error(e);
+    showToast('❌ حصلت مشكلة في تجهيز الصورة');
+    if(btnEl){ btnEl.disabled = false; btnEl.textContent = origText; }
+  }
+}
+
+/* ================= CUSTOMER ACCOUNT STATEMENT (كشف حساب عميل) ================= */
+function getRecordIsoDate(rec){
+  if(rec && rec.dateIso) return rec.dateIso;
+  if(rec && rec.createdAt){
+    const d = new Date(rec.createdAt);
+    if(!isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+  }
+  return '';
+}
+
+async function openCustomerStatementModal(){
+  const customerName = (invoiceFilterExactCustomer || invoiceFilterQuery || '').trim();
+  if(!customerName){
+    showToast('اختر اسم عميل من البحث أولاً');
+    return;
+  }
+  const modal = document.getElementById('customerStatementModal');
+  const box = document.getElementById('customerStatementCapture');
+  if(!modal || !box) return;
+
+  const targetNorm = normAr(customerName);
+  const allInvs = await listInvoices();
+  const allPays = await listPayments();
+  const matchFn = (party) => invoiceFilterExactCustomer
+    ? normAr(party || '') === targetNorm
+    : normAr(party || '').includes(targetNorm);
+
+  const custInvs = allInvs.filter(inv => inv.type !== 'transfer' && matchFn(inv.party));
+  const custPays = allPays.filter(p => matchFn(p.party));
+
+  let totalSales = 0, totalReturns = 0, totalCredit = 0, totalCash = 0, totalVf = 0, totalInsta = 0;
+  custInvs.forEach(inv => {
+    const tot = Number(inv.total) || 0;
+    const pay = inv.pay || {};
+    if(inv.type === 'return') totalReturns += tot;
+    else totalSales += tot;
+    totalCredit += Number(pay.credit) || 0;
+    totalCash += Number(pay.cash) || 0;
+    totalVf += Number(pay.vodafone) || 0;
+    totalInsta += Number(pay.instapay) || 0;
+  });
+  const totalPayments = custPays.reduce((s, p) => s + (Number(p.amount || p.total) || 0), 0);
+  const remainingDebt = Math.max(0, Math.round((totalCredit - totalPayments) * 100) / 100);
+
+  const events = [
+    ...custInvs.map(inv => ({
+      ts: inv.createdAt || 0,
+      date: inv.date || getRecordIsoDate(inv) || '—',
+      num: inv.number || '—',
+      typeLabel: inv.type === 'return' ? 'مرتجع' : (inv.type === 'purchase' ? 'شراء' : 'بيع'),
+      isReturn: inv.type === 'return',
+      isPay: false,
+      amount: Number(inv.total) || 0,
+      credit: Number(inv.pay?.credit) || 0
+    })),
+    ...custPays.map(p => ({
+      ts: p.createdAt || 0,
+      date: p.date || getRecordIsoDate(p) || '—',
+      num: p.number || 'سداد',
+      typeLabel: 'سداد آجل',
+      isReturn: false,
+      isPay: true,
+      amount: Number(p.amount || p.total) || 0,
+      credit: 0
+    }))
+  ].sort((a, b) => b.ts - a.ts);
+
+  const rowsHtml = events.length
+    ? events.map(ev => `
+        <tr style="border-bottom:1px solid #e5e7eb;">
+          <td style="padding:6px 5px;font-size:11.5px;">${escInvHtml(ev.date)}</td>
+          <td style="padding:6px 5px;font-size:11.5px;font-weight:700;">${escInvHtml(ev.num)}</td>
+          <td style="padding:6px 5px;font-size:11.5px;color:${ev.isPay ? '#15803d' : (ev.isReturn ? '#b91c1c' : '#111827')};font-weight:700;">${escInvHtml(ev.typeLabel)}</td>
+          <td style="padding:6px 5px;font-size:11.5px;text-align:left;font-weight:700;">${fmt(ev.amount)}</td>
+          <td style="padding:6px 5px;font-size:11.5px;text-align:left;color:${ev.credit > 0 ? '#b45309' : '#6b7280'};">${ev.isPay ? '-' : fmt(ev.credit)}</td>
+        </tr>
+      `).join('')
+    : `<tr><td colspan="5" style="padding:14px;text-align:center;color:#6b7280;">لا توجد حركات مسجلة لهذا العميل</td></tr>`;
+
+  const repName = savedDeviceName || '';
+  const todayStr = new Date().toLocaleDateString('ar-EG');
+
+  box.innerHTML = `
+    <div style="text-align:center;border-bottom:2px solid #0f766e;padding-bottom:10px;margin-bottom:12px;">
+      <div style="font-size:18px;font-weight:900;color:#0f766e;">الصياد — كشف حساب عميل</div>
+      <div style="font-size:15px;font-weight:800;color:#111827;margin-top:4px;">العميل: ${escInvHtml(customerName)}</div>
+      <div style="font-size:11.5px;color:#6b7280;margin-top:2px;">التاريخ: ${escInvHtml(todayStr)}${repName ? ` &nbsp;|&nbsp; المندوب: ${escInvHtml(repName)}` : ''}</div>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:12px;">
+      <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:8px;text-align:center;">
+        <div style="font-size:11px;color:#166534;font-weight:700;">إجمالي المبيعات (${custInvs.filter(i=>i.type!=='return').length})</div>
+        <div style="font-size:16px;font-weight:900;color:#14532d;">${fmt(totalSales)}</div>
+      </div>
+      <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:8px;text-align:center;">
+        <div style="font-size:11px;color:#991b1b;font-weight:700;">إجمالي المرتجع (${custInvs.filter(i=>i.type==='return').length})</div>
+        <div style="font-size:16px;font-weight:900;color:#7f1d1d;">${fmt(totalReturns)}</div>
+      </div>
+      <div style="background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:8px;text-align:center;">
+        <div style="font-size:11px;color:#92400e;font-weight:700;">إجمالي الآجل / السدادات</div>
+        <div style="font-size:13.5px;font-weight:900;color:#78350f;">${fmt(totalCredit)} / ${fmt(totalPayments)}</div>
+      </div>
+      <div style="background:${remainingDebt > 0 ? '#fef2f2' : '#ecfdf5'};border:1.5px solid ${remainingDebt > 0 ? '#ef4444' : '#10b981'};border-radius:8px;padding:8px;text-align:center;">
+        <div style="font-size:11px;color:${remainingDebt > 0 ? '#991b1b' : '#065f46'};font-weight:800;">الرصيد المتبقي (المديونية)</div>
+        <div style="font-size:17px;font-weight:900;color:${remainingDebt > 0 ? '#b91c1c' : '#047857'};">${fmt(remainingDebt)}</div>
+      </div>
+    </div>
+    <div style="font-size:11.5px;color:#374151;background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;padding:7px 10px;margin-bottom:10px;display:flex;justify-content:space-around;flex-wrap:wrap;gap:6px;">
+      <span>نقدي: <b>${fmt(totalCash)}</b></span>
+      <span>فودافون: <b>${fmt(totalVf)}</b></span>
+      <span>انستاباي: <b>${fmt(totalInsta)}</b></span>
+    </div>
+    <table style="width:100%;border-collapse:collapse;">
+      <thead>
+        <tr style="background:#f3f4f6;border-bottom:1.5px solid #d1d5db;">
+          <th style="padding:6px 5px;font-size:11.5px;text-align:right;">التاريخ</th>
+          <th style="padding:6px 5px;font-size:11.5px;text-align:right;">الرقم</th>
+          <th style="padding:6px 5px;font-size:11.5px;text-align:right;">النوع</th>
+          <th style="padding:6px 5px;font-size:11.5px;text-align:left;">الإجمالي</th>
+          <th style="padding:6px 5px;font-size:11.5px;text-align:left;">آجل</th>
+        </tr>
+      </thead>
+      <tbody>${rowsHtml}</tbody>
+    </table>
+    <div style="text-align:center;font-size:11px;color:#9ca3af;margin-top:12px;">شكراً لتعاملكم مع الصياد</div>
+  `;
+  modal.style.display = 'flex';
+}
+
+/* ================= DAILY REP REPORT (التقرير اليومي للمندوب) ================= */
+async function renderDailyReport(isoDate){
+  const box = document.getElementById('dailyReportCapture');
+  if(!box) return;
+  const allInvs = await listInvoices();
+  const allPays = await listPayments();
+
+  const dayInvs = allInvs.filter(inv => inv.type !== 'transfer' && getRecordIsoDate(inv) === isoDate);
+  const dayPays = allPays.filter(p => getRecordIsoDate(p) === isoDate);
+
+  let salesCount = 0, salesTotal = 0, retCount = 0, retTotal = 0;
+  let cashSum = 0, vfSum = 0, instaSum = 0, creditSum = 0;
+  dayInvs.forEach(inv => {
+    const tot = Number(inv.total) || 0;
+    const pay = inv.pay || {};
+    if(inv.type === 'return'){ retCount++; retTotal += tot; }
+    else if(inv.type === 'sale'){ salesCount++; salesTotal += tot; }
+    cashSum += Number(pay.cash) || 0;
+    vfSum += Number(pay.vodafone) || 0;
+    instaSum += Number(pay.instapay) || 0;
+    creditSum += Number(pay.credit) || 0;
+  });
+  const paysSum = dayPays.reduce((s, p) => s + (Number(p.amount || p.total) || 0), 0);
+  const netSales = Math.round((salesTotal - retTotal) * 100) / 100;
+
+  const listHtml = dayInvs.length
+    ? dayInvs.map(inv => `
+        <tr style="border-bottom:1px solid #e5e7eb;">
+          <td style="padding:6px 5px;font-size:11.5px;font-weight:700;">${escInvHtml(inv.number || '')}</td>
+          <td style="padding:6px 5px;font-size:11.5px;">${escInvHtml(inv.party || '—')}</td>
+          <td style="padding:6px 5px;font-size:11.5px;color:${inv.type==='return'?'#b91c1c':'#111827'};font-weight:700;">${inv.type==='return'?'مرتجع':(inv.type==='purchase'?'شراء':'بيع')}</td>
+          <td style="padding:6px 5px;font-size:11.5px;text-align:left;font-weight:700;">${fmt(inv.total)}</td>
+        </tr>
+      `).join('')
+    : `<tr><td colspan="4" style="padding:14px;text-align:center;color:#6b7280;">لا توجد فواتير مسجلة في هذا اليوم</td></tr>`;
+
+  const repName = savedDeviceName || 'عام';
+  box.innerHTML = `
+    <div style="text-align:center;border-bottom:2px solid #0f766e;padding-bottom:10px;margin-bottom:12px;">
+      <div style="font-size:18px;font-weight:900;color:#0f766e;">الصياد — التقرير اليومي للمندوب</div>
+      <div style="font-size:13.5px;font-weight:800;color:#111827;margin-top:4px;">المندوب: ${escInvHtml(repName)} &nbsp;|&nbsp; التاريخ: ${escInvHtml(isoDate)}</div>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px;">
+      <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:8px;text-align:center;">
+        <div style="font-size:11px;color:#166534;font-weight:700;">المبيعات (${salesCount})</div>
+        <div style="font-size:15px;font-weight:900;color:#14532d;">${fmt(salesTotal)}</div>
+      </div>
+      <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:8px;text-align:center;">
+        <div style="font-size:11px;color:#991b1b;font-weight:700;">المرتجع (${retCount})</div>
+        <div style="font-size:15px;font-weight:900;color:#7f1d1d;">${fmt(retTotal)}</div>
+      </div>
+      <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:8px;text-align:center;">
+        <div style="font-size:11px;color:#1e40af;font-weight:700;">صافي المبيعات</div>
+        <div style="font-size:15px;font-weight:900;color:#1e3a8a;">${fmt(netSales)}</div>
+      </div>
+    </div>
+    <div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:10px;padding:10px;margin-bottom:12px;font-size:12.5px;">
+      <div style="font-weight:800;margin-bottom:6px;color:#111827;">تفصيل التحصيل:</div>
+      <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:6px;">
+        <div>💵 نقدي: <b>${fmt(cashSum)}</b></div>
+        <div>📱 فودافون كاش: <b>${fmt(vfSum)}</b></div>
+        <div>🏦 انستاباي: <b>${fmt(instaSum)}</b></div>
+        <div>🕓 آجل: <b style="color:#b45309;">${fmt(creditSum)}</b></div>
+        <div style="grid-column:span 2;border-top:1px dashed #d1d5db;padding-top:6px;margin-top:2px;">✅ سدادات آجل محصّلة اليوم (${dayPays.length}): <b style="color:#15803d;">${fmt(paysSum)}</b></div>
+      </div>
+    </div>
+    <table style="width:100%;border-collapse:collapse;">
+      <thead>
+        <tr style="background:#f3f4f6;border-bottom:1.5px solid #d1d5db;">
+          <th style="padding:6px 5px;font-size:11.5px;text-align:right;">الرقم</th>
+          <th style="padding:6px 5px;font-size:11.5px;text-align:right;">العميل</th>
+          <th style="padding:6px 5px;font-size:11.5px;text-align:right;">النوع</th>
+          <th style="padding:6px 5px;font-size:11.5px;text-align:left;">الإجمالي</th>
+        </tr>
+      </thead>
+      <tbody>${listHtml}</tbody>
+    </table>
+  `;
+}
+
+(function initStatementAndDailyReportModals(){
+  const stmtModal = document.getElementById('customerStatementModal');
+  const openStmtBtn = document.getElementById('openCustomerStatementBtn');
+  const closeStmtBtn = document.getElementById('closeStatementModalBtn');
+  const shareStmtBtn = document.getElementById('shareStatementImgBtn');
+  if(openStmtBtn) openStmtBtn.addEventListener('click', openCustomerStatementModal);
+  if(closeStmtBtn && stmtModal) closeStmtBtn.addEventListener('click', () => stmtModal.style.display = 'none');
+  if(stmtModal) stmtModal.addEventListener('click', e => { if(e.target === stmtModal) stmtModal.style.display = 'none'; });
+  if(shareStmtBtn) shareStmtBtn.addEventListener('click', function(){
+    shareElementAsImage(document.getElementById('customerStatementCapture'), 'statement', 'كشف حساب عميل - الصياد', this);
+  });
+
+  const dailyModal = document.getElementById('dailyReportModal');
+  const openDailyBtn = document.getElementById('openDailyReportBtn');
+  const closeDailyBtn = document.getElementById('closeDailyReportModalBtn');
+  const dateInp = document.getElementById('dailyReportDateInput');
+  const shareDailyBtn = document.getElementById('shareDailyReportImgBtn');
+  if(openDailyBtn && dailyModal){
+    openDailyBtn.addEventListener('click', async () => {
+      const todayIso = new Date().toISOString().slice(0, 10);
+      if(dateInp && !dateInp.value) dateInp.value = todayIso;
+      await renderDailyReport(dateInp ? dateInp.value : todayIso);
+      dailyModal.style.display = 'flex';
+    });
+  }
+  if(dateInp) dateInp.addEventListener('change', () => renderDailyReport(dateInp.value));
+  if(closeDailyBtn && dailyModal) closeDailyBtn.addEventListener('click', () => dailyModal.style.display = 'none');
+  if(dailyModal) dailyModal.addEventListener('click', e => { if(e.target === dailyModal) dailyModal.style.display = 'none'; });
+  if(shareDailyBtn) shareDailyBtn.addEventListener('click', function(){
+    shareElementAsImage(document.getElementById('dailyReportCapture'), 'daily-report', 'التقرير اليومي - الصياد', this);
+  });
+})();
 
 
 /* ================= STOCK & EXCEL MANAGEMENT ENGINE ================= */
