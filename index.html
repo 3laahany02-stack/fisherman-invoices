@@ -863,6 +863,7 @@
       <h2 class="section-title" style="margin:0;">الفواتير المحفوظة</h2>
       <div style="display:flex;gap:6px;flex-wrap:wrap;">
         <button type="button" class="icon-btn" id="retrySyncInvoicesBtn" style="display:none;background:#fef3c7;color:#92400e;border-color:#f59e0b;font-weight:800;" title="إعادة ترحيل الفواتير المعلّقة إلى جوجل شيت">🔄 ترحيل المعلّق</button>
+        <button type="button" class="icon-btn" id="exportExcelInvoicesBtn" style="background:var(--brand);color:#fff;border-color:var(--brand);font-weight:700;" title="تصدير كل الفواتير إلى ملف إكسيل منسّق (3 شيتات)">📊 تصدير إكسيل</button>
         <button class="icon-btn" id="exportAllBtn">📥 تصدير الكل</button>
         <button type="button" class="icon-btn" id="clearAllInvoicesBtn" style="color:var(--danger);border-color:var(--danger-border);background:var(--danger-subtle);" title="حذف وتصفير جميع الفواتير وعكس حركات المخزون">🗑️ تصفير الفواتير</button>
         <button class="icon-btn" id="backToNewBtn">فاتورة جديدة +</button>
@@ -2717,6 +2718,15 @@ function resetForm(){
 document.getElementById('resetBtn').addEventListener('click', resetForm);
 document.getElementById('addItemBtn').addEventListener('click', addItemRow);
 
+function getRepCode(name){
+  const clean = String(name || "").trim().replace(/[^a-zA-Z0-9\u0621-\u064A\s]/g, "").replace(/\s+/g, " ");
+  if(!clean) return "";
+  const parts = clean.split(" ").filter(Boolean);
+  if(parts.length >= 2){
+    return (parts[0].slice(0, 2) + parts[1].slice(0, 1)).toUpperCase();
+  }
+  return parts[0].slice(0, 3).toUpperCase();
+}
 let isSavingInvoice = false;
 document.getElementById('saveBtn').addEventListener('click', async ()=>{
   if(isSavingInvoice) return;
@@ -2751,9 +2761,12 @@ document.getElementById('saveBtn').addEventListener('click', async ()=>{
   try {
     const t = typeMeta(state.type);
     const num = await nextInvoiceNumber(state.type);
-    const invoiceNumber = `${t.prefix}-${String(num).padStart(4,'0')}`;
     const shopName = document.getElementById('shopNameInput').value || "الصياد";
     const deviceName = (state.deviceName || savedDeviceName || "").trim();
+    const repCode = getRepCode(deviceName);
+    const invoiceNumber = repCode
+      ? `${t.prefix}-${repCode}-${String(num).padStart(4,'0')}`
+      : `${t.prefix}-${String(num).padStart(4,'0')}`;
     const savedItems = state.items
       .filter(it=> (it.productId!=null || (it.customName && it.customName.trim()!=='')) && it.qty > 0)
       .map(it=>{
@@ -2762,6 +2775,7 @@ document.getElementById('saveBtn').addEventListener('click', async ()=>{
         return {name, unit: it.unit, qty: it.qty, price: it.price, total: lineTotal(it)};
       });
     const computedTotal = Math.round((savedItems.reduce((s, it) => s + (Number(it.total) || 0), 0) + Number.EPSILON) * 100) / 100;
+    const now = new Date();
     const invoice = {
       id: Date.now().toString(36) + Math.random().toString(36).slice(2,7),
       number: invoiceNumber,
@@ -2777,8 +2791,9 @@ document.getElementById('saveBtn').addEventListener('click', async ()=>{
       items: savedItems,
       total: computedTotal,
       pay: {...state.pay},
-      date: new Date().toLocaleDateString('ar-EG'),
-      createdAt: Date.now()
+      date: now.toLocaleDateString('ar-EG'),
+      dateIso: now.toISOString().slice(0, 10),
+      createdAt: now.getTime()
     };
     const ok = await saveInvoiceToStorage(invoice);
     if(!ok){
@@ -2986,8 +3001,12 @@ function renderFilteredInvoices(){
   wrap.innerHTML = "";
   visible.forEach(inv=>{
     const t = typeMeta(inv.type);
-    const partyText = inv.type==='transfer' ? `${inv.fromStore||'—'} ⬅️ ${inv.toStore||'—'}` : (inv.party || '—');
-    const storeBadge = (inv.type!=='transfer' && inv.store) ? `<span style="font-size:10px;background:var(--brand-light);color:var(--brand);border:1px solid var(--line);padding:1px 5px;border-radius:4px;margin-left:4px;">${getInvShortName(inv.store)}</span>` : "";
+    const partyText = inv.type==='transfer'
+      ? `${escInvHtml(inv.fromStore||'—')} ⬅️ ${escInvHtml(inv.toStore||'—')}`
+      : escInvHtml(inv.party || '—');
+    const storeBadge = (inv.type!=='transfer' && inv.store)
+      ? `<span style="font-size:10px;background:var(--brand-light);color:var(--brand);border:1px solid var(--line);padding:1px 5px;border-radius:4px;margin-left:4px;">${escInvHtml(getInvShortName(inv.store))}</span>`
+      : "";
     const rightVal = inv.type==='transfer' ? `${inv.items.reduce((s,it)=>s+(Number(it.qty)||0),0)} قطعة/دستة` : fmt(inv.total);
     const syncBadge = inv.syncedToSheet === false
       ? `<span title="معلّقة — لم تترحّل للإكسيل بعد" style="font-size:10.5px;background:#fef3c7;color:#b45309;border:1px solid #f59e0b;padding:0 5px;border-radius:4px;margin-right:5px;font-weight:800;">⏳ معلّقة</span>`
@@ -2995,10 +3014,10 @@ function renderFilteredInvoices(){
     const el = document.createElement('div');
     el.className = 'inv-card';
     el.innerHTML = `
-      <div class="inv-badge ${inv.type}"></div>
+      <div class="inv-badge ${escInvHtml(inv.type)}"></div>
       <div class="inv-info">
-        <div class="top"><span>${inv.number}${syncBadge}</span><span>${rightVal}</span></div>
-        <div class="bottom"><span>${inv.deviceName ? `<span style="font-size:11px;background:var(--surface-subtle);color:var(--ink-soft);border:1px solid var(--line);padding:1px 6px;border-radius:4px;margin-left:4px;">${inv.deviceName}</span>` : ""}${storeBadge}${partyText}</span><span>${inv.date}</span></div>
+        <div class="top"><span>${escInvHtml(inv.number)}${syncBadge}</span><span>${escInvHtml(rightVal)}</span></div>
+        <div class="bottom"><span>${inv.deviceName ? `<span style="font-size:11px;background:var(--surface-subtle);color:var(--ink-soft);border:1px solid var(--line);padding:1px 6px;border-radius:4px;margin-left:4px;">${escInvHtml(inv.deviceName)}</span>` : ""}${storeBadge}${partyText}</span><span>${escInvHtml(inv.date)}</span></div>
       </div>
     `;
     el.addEventListener('click', ()=> openReceipt(inv));
@@ -3119,6 +3138,138 @@ document.getElementById('exportAllBtn').addEventListener('click', async ()=>{
   btn.disabled = false;
 });
 
+/* ================= EXPORT ALL INVOICES TO EXCEL (.XLSX) ================= */
+(function bindExportExcelInvoicesBtn(){
+  const btn = document.getElementById('exportExcelInvoicesBtn');
+  if(!btn) return;
+  btn.addEventListener('click', async ()=>{
+    if(typeof XLSX === 'undefined'){
+      showToast('⚠️ مكتبة الإكسيل غير محمّلة حالياً');
+      return;
+    }
+    btn.disabled = true;
+    const origText = btn.textContent;
+    btn.textContent = 'جارِ التصدير...';
+    try {
+      const invoices = await listInvoices();
+      if(invoices.length === 0){
+        showToast('مفيش فواتير للتصدير');
+        return;
+      }
+      const TYPE_MAP = { sale: 'بيع', purchase: 'شراء', return: 'مرتجع', transfer: 'تحويل مخزن' };
+      const UNIT_MAP = { dozen: 'دستة', piece: 'قطعة' };
+
+      const summaryRows = invoices.map(inv => {
+        const isTransfer = inv.type === 'transfer';
+        const party = isTransfer ? `${inv.fromStore || ''} ⬅️ ${inv.toStore || ''}` : (inv.party || '');
+        const pay = inv.pay || {};
+        const isoDate = inv.dateIso || (inv.createdAt ? new Date(inv.createdAt).toISOString().slice(0, 10) : '');
+        return {
+          'رقم الفاتورة': inv.number || '',
+          'التاريخ (ISO)': isoDate,
+          'التاريخ': inv.date || '',
+          'النوع': TYPE_MAP[inv.type] || inv.type || '',
+          'العميل / الطرف': party,
+          'المنطقة': inv.area || '',
+          'المندوب': inv.deviceName || '',
+          'المخزن': isTransfer ? `${inv.fromStore || ''} -> ${inv.toStore || ''}` : (inv.store || ''),
+          'عدد الأصناف': Array.isArray(inv.items) ? inv.items.length : 0,
+          'الإجمالي': Number(inv.total) || 0,
+          'نقدي': Number(pay.cash) || 0,
+          'فودافون كاش': Number(pay.vodafone) || 0,
+          'انستاباي': Number(pay.instapay) || 0,
+          'آجل': Number(pay.credit) || 0,
+          'ملاحظات': inv.note || ''
+        };
+      });
+
+      const detailRows = [];
+      for(const inv of invoices){
+        const isTransfer = inv.type === 'transfer';
+        const party = isTransfer ? `${inv.fromStore || ''} ⬅️ ${inv.toStore || ''}` : (inv.party || '');
+        const isoDate = inv.dateIso || (inv.createdAt ? new Date(inv.createdAt).toISOString().slice(0, 10) : '');
+        for(const it of (inv.items || [])){
+          detailRows.push({
+            'رقم الفاتورة': inv.number || '',
+            'التاريخ (ISO)': isoDate,
+            'التاريخ': inv.date || '',
+            'النوع': TYPE_MAP[inv.type] || inv.type || '',
+            'العميل / الطرف': party,
+            'المنطقة': inv.area || '',
+            'المندوب': inv.deviceName || '',
+            'المخزن': isTransfer ? `${inv.fromStore || ''} -> ${inv.toStore || ''}` : (inv.store || ''),
+            'الصنف': it.name || '',
+            'الكمية': Number(it.qty) || 0,
+            'الوحدة': UNIT_MAP[it.unit] || it.unit || '',
+            'السعر': Number(it.price) || 0,
+            'إجمالي الصنف': Number(it.total) || 0
+          });
+        }
+      }
+
+      const custMap = new Map();
+      for(const inv of invoices){
+        if(inv.type === 'transfer') continue;
+        const raw = (inv.party || 'بدون اسم').trim();
+        const key = normAr(raw) || 'بدون اسم';
+        if(!custMap.has(key)){
+          custMap.set(key, {
+            'العميل': raw,
+            'المنطقة': inv.area || '',
+            'عدد الفواتير': 0,
+            'إجمالي المبيعات': 0,
+            'إجمالي المرتجع': 0,
+            'صافي التعامل': 0,
+            'نقدي': 0,
+            'فودافون كاش': 0,
+            'انستاباي': 0,
+            'آجل': 0
+          });
+        }
+        const c = custMap.get(key);
+        if(!c['المنطقة'] && inv.area) c['المنطقة'] = inv.area;
+        c['عدد الفواتير'] += 1;
+        const tot = Number(inv.total) || 0;
+        const pay = inv.pay || {};
+        if(inv.type === 'return'){
+          c['إجمالي المرتجع'] += tot;
+          c['صافي التعامل'] -= tot;
+        } else {
+          c['إجمالي المبيعات'] += tot;
+          c['صافي التعامل'] += tot;
+        }
+        c['نقدي'] += Number(pay.cash) || 0;
+        c['فودافون كاش'] += Number(pay.vodafone) || 0;
+        c['انستاباي'] += Number(pay.instapay) || 0;
+        c['آجل'] += Number(pay.credit) || 0;
+      }
+      const custRows = Array.from(custMap.values()).sort((a, b) => b['صافي التعامل'] - a['صافي التعامل']);
+
+      const wb = XLSX.utils.book_new();
+      wb.Workbook = { Views: [{ RTL: true }] };
+      const addSheet = (rows, name, widths) => {
+        const ws = XLSX.utils.json_to_sheet(rows.length ? rows : [{ 'تنبيه': 'لا توجد بيانات' }]);
+        ws['!cols'] = widths.map(w => ({ wch: w }));
+        ws['!views'] = [{ rightToLeft: true }];
+        XLSX.utils.book_append_sheet(wb, ws, name);
+      };
+      addSheet(summaryRows, 'ملخص الفواتير', [16, 13, 13, 12, 24, 14, 18, 22, 12, 14, 12, 14, 12, 12, 24]);
+      addSheet(detailRows, 'تفاصيل الأصناف', [16, 13, 13, 12, 24, 14, 18, 22, 26, 10, 10, 12, 14]);
+      addSheet(custRows, 'ملخص العملاء', [26, 14, 12, 16, 16, 16, 14, 14, 14, 14]);
+
+      const dateStr = new Date().toISOString().slice(0, 10);
+      XLSX.writeFile(wb, `فواتير_الصياد_${dateStr}.xlsx`);
+      showToast(`✅ تم تصدير ${invoices.length} فاتورة إلى إكسيل`);
+    } catch(e){
+      console.error(e);
+      showToast('❌ حصلت مشكلة في تصدير الإكسيل');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = origText;
+    }
+  });
+})();
+
 /* ================= RECEIPT VIEW ================= */
 function openReceipt(invoice){
   currentReceiptInvoiceId = invoice.id;
@@ -3126,24 +3277,24 @@ function openReceipt(invoice){
   const t = typeMeta(invoice.type);
   const isTransfer = invoice.type === 'transfer';
   const partyLine = invoice.type==='transfer'
-    ? `<span style="color:#B91C1C;font-weight:800;">🔻 من مخزن: ${invoice.fromStore||'—'} (منصرف -)</span> &nbsp;&nbsp;|&nbsp;&nbsp; <span style="color:#15803D;font-weight:800;">🔺 إلى مخزن: ${invoice.toStore||'—'} (وارد +)</span>`
+    ? `<span style="color:#B91C1C;font-weight:800;">🔻 من مخزن: ${escInvHtml(invoice.fromStore||'—')} (منصرف -)</span> &nbsp;&nbsp;|&nbsp;&nbsp; <span style="color:#15803D;font-weight:800;">🔺 إلى مخزن: ${escInvHtml(invoice.toStore||'—')} (وارد +)</span>`
     : [
-        invoice.party ? `${t.partyLabel}: ${invoice.party}` : "",
-        invoice.area ? `المنطقة: ${invoice.area}` : "",
-        invoice.store ? `المخزن: ${invoice.store}` : ""
+        invoice.party ? `${escInvHtml(t.partyLabel)}: ${escInvHtml(invoice.party)}` : "",
+        invoice.area ? `المنطقة: ${escInvHtml(invoice.area)}` : "",
+        invoice.store ? `المخزن: ${escInvHtml(invoice.store)}` : ""
       ].filter(Boolean).join(" &nbsp;&nbsp;|&nbsp;&nbsp; ");
 
   const rows = invoice.items.map(it=> isTransfer ? `
     <tr>
-      <td>${it.name}</td>
+      <td>${escInvHtml(it.name)}</td>
       <td>${it.unit==='dozen'?'دستة':'قطعة'}</td>
-      <td class="num">${it.qty}</td>
+      <td class="num">${escInvHtml(it.qty)}</td>
     </tr>
   ` : `
     <tr>
-      <td>${it.name}</td>
+      <td>${escInvHtml(it.name)}</td>
       <td>${it.unit==='dozen'?'دستة':'قطعة'}</td>
-      <td class="num">${it.qty}</td>
+      <td class="num">${escInvHtml(it.qty)}</td>
       <td class="num">${fmt(it.price)}</td>
       <td class="num">${fmt(it.total)}</td>
     </tr>
@@ -3159,10 +3310,10 @@ function openReceipt(invoice){
 
   document.getElementById('receipt').innerHTML = `
     <img class="r-logo" src="${SHOP_LOGO}" alt="الصياد">
-    <div class="r-shop">${invoice.shopName}</div>
-    <div class="r-center"><span class="r-type-badge ${invoice.type}">${t.label}</span></div>
-    <div class="r-meta"><span>رقم: ${invoice.number}</span><span>${invoice.date}</span></div>
-    ${invoice.deviceName ? `<div class="r-meta" style="margin-top:-6px;font-size:11px;color:#64748b;"><span>المندوب: ${invoice.deviceName}</span></div>` : ""}
+    <div class="r-shop">${escInvHtml(invoice.shopName)}</div>
+    <div class="r-center"><span class="r-type-badge ${escInvHtml(invoice.type)}">${escInvHtml(t.label)}</span></div>
+    <div class="r-meta"><span>رقم: ${escInvHtml(invoice.number)}</span><span>${escInvHtml(invoice.date)}</span></div>
+    ${invoice.deviceName ? `<div class="r-meta" style="margin-top:-6px;font-size:11px;color:#64748b;"><span>المندوب: ${escInvHtml(invoice.deviceName)}</span></div>` : ""}
     ${partyLine ? `<div class="r-party">${partyLine}</div>` : ""}
     <table class="r-table">
       <thead><tr><th>الصنف</th><th>الوحدة</th><th class="num">الكمية</th>${isTransfer?"":'<th class="num">السعر</th><th class="num">الإجمالي</th>'}</tr></thead>
@@ -3173,7 +3324,7 @@ function openReceipt(invoice){
       ${payRows.join("")}
       <div class="row grand"><span>الإجمالي الكلي</span><span>${fmt(invoice.total)}</span></div>
     </div>`}
-    ${invoice.note ? `<div class="r-footer">${invoice.note}</div>` : ""}
+    ${invoice.note ? `<div class="r-footer">${escInvHtml(invoice.note)}</div>` : ""}
     <div class="r-footer">شكراً لتعاملكم معنا</div>
   `;
   showScreen('receipt');

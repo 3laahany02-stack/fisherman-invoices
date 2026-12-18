@@ -6,10 +6,11 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    // Admin signs in with Email/Password in Firebase Authentication
+    // Admin signs in with Email/Password in Firebase Authentication (locked to owner email)
     function isAdmin() {
       return isSignedIn()
-        && request.auth.token.firebase.sign_in_provider == 'password';
+        && request.auth.token.firebase.sign_in_provider == 'password'
+        && request.auth.token.email == '3laahany02@gmail.com';
     }
 
     // Each rep device signs in anonymously and owns ONLY devices/{request.auth.uid}
