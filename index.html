@@ -1811,12 +1811,16 @@ async function listInvoices(){
 }
 async function deleteInvoiceFromStorage(id){
   try{ await window.storage.delete('invoice:'+id, false); }catch(e){}
+  try{ await removeFromSyncQueue(id); }catch(e){}
+  if(window.__SAYYAD_CLOUD_SYNC__) window.__SAYYAD_CLOUD_SYNC__();
+  updatePendingSyncUI();
 }
 
 /* ================= PAYMENTS STORAGE HELPERS ================= */
 async function savePaymentToStorage(payRecord){
   try{
     await window.storage.set('payment:'+payRecord.id, JSON.stringify(payRecord), false);
+    if(window.__SAYYAD_CLOUD_SYNC__) window.__SAYYAD_CLOUD_SYNC__();
     return true;
   }catch(e){ return false; }
 }
@@ -2597,13 +2601,21 @@ function toggleTotalsSection(){
   const isTransfer = state.type === 'transfer';
   document.getElementById('totalsSection').classList.toggle('hidden', isTransfer);
 }
+function hasUnnamedValuedItems(){
+  return state.items.some(it => {
+    const hasName = it.productId != null || !!(it.customName && it.customName.trim() !== '');
+    const hasVal = (Number(it.qty) || 0) > 0 && ((Number(it.price) || 0) > 0 || state.type === 'transfer');
+    return !hasName && hasVal;
+  });
+}
 function updateSaveEnabled(){
   const isTransfer = state.type === 'transfer';
   const hasItems = state.items.length > 0 && state.items.some(it=> (it.productId!=null || (it.customName && it.customName.trim()!=='')) && it.qty > 0);
+  const hasUnnamed = hasUnnamedValuedItems();
 
   if(isTransfer){
     const validStores = !!(state.fromStore && state.toStore && state.fromStore !== state.toStore);
-    document.getElementById('saveBtn').disabled = !(hasItems && validStores);
+    document.getElementById('saveBtn').disabled = !(hasItems && validStores && !hasUnnamed);
     saveDraft();
     return;
   }
@@ -2617,7 +2629,10 @@ function updateSaveEnabled(){
   const hasParty = !!(state.party && state.party.trim());
   const hasArea = !!(state.area && state.area.trim());
 
-  if(total <= 0){
+  if(hasUnnamed){
+    banner.className = 'match-banner bad';
+    banner.textContent = '⚠️ يوجد سطر فيه كمية أو سعر بدون اسم صنف — اختر اسم الصنف أو احذف السطر';
+  } else if(total <= 0){
     banner.className = 'match-banner bad';
     banner.textContent = 'أضف أصناف الفاتورة أولاً';
   } else if(!matched && diff > 0){
@@ -2636,7 +2651,7 @@ function updateSaveEnabled(){
     banner.className = 'match-banner ok';
     banner.textContent = 'مطابق ✓ إجمالي طرق الدفع = إجمالي الفاتورة';
   }
-  document.getElementById('saveBtn').disabled = !(matched && hasItems && hasParty && hasArea);
+  document.getElementById('saveBtn').disabled = !(matched && hasItems && hasParty && hasArea && !hasUnnamed);
   refreshQuickPayHighlight();
   saveDraft();
 }
@@ -2702,7 +2717,13 @@ function resetForm(){
 document.getElementById('resetBtn').addEventListener('click', resetForm);
 document.getElementById('addItemBtn').addEventListener('click', addItemRow);
 
+let isSavingInvoice = false;
 document.getElementById('saveBtn').addEventListener('click', async ()=>{
+  if(isSavingInvoice) return;
+  if(hasUnnamedValuedItems()){
+    showToast('⚠️ يوجد سطر فيه كمية أو سعر بدون اسم صنف — اختر اسم الصنف أو احذف السطر');
+    return;
+  }
   if(state.type === 'transfer'){
     if(!state.fromStore || !state.toStore){
       showToast('يرجى تحديد مخزن المصدر ومخزن الوجهة');
@@ -2724,50 +2745,62 @@ document.getElementById('saveBtn').addEventListener('click', async ()=>{
       return;
     }
   }
-  const t = typeMeta(state.type);
-  const num = await nextInvoiceNumber(state.type);
-  const invoiceNumber = `${t.prefix}-${String(num).padStart(4,'0')}`;
-  const shopName = document.getElementById('shopNameInput').value || "الصياد";
-  const deviceName = (state.deviceName || savedDeviceName || "").trim();
-  const invoice = {
-    id: Date.now().toString(36) + Math.random().toString(36).slice(2,7),
-    number: invoiceNumber,
-    type: state.type,
-    shopName,
-    deviceName: deviceName || "عام",
-    store: state.store || savedUserInventory || "مخزون رئيسي",
-    party: state.party,
-    area: state.area,
-    fromStore: state.fromStore,
-    toStore: state.toStore,
-    note: state.note,
-    items: state.items
+  const saveBtn = document.getElementById('saveBtn');
+  isSavingInvoice = true;
+  if(saveBtn) saveBtn.disabled = true;
+  try {
+    const t = typeMeta(state.type);
+    const num = await nextInvoiceNumber(state.type);
+    const invoiceNumber = `${t.prefix}-${String(num).padStart(4,'0')}`;
+    const shopName = document.getElementById('shopNameInput').value || "الصياد";
+    const deviceName = (state.deviceName || savedDeviceName || "").trim();
+    const savedItems = state.items
       .filter(it=> (it.productId!=null || (it.customName && it.customName.trim()!=='')) && it.qty > 0)
       .map(it=>{
         const p = PRODUCTS.find(pp=>pp.id===it.productId);
         const name = p ? p.name : (it.customName && it.customName.trim()!=='' ? it.customName.trim() : "صنف");
         return {name, unit: it.unit, qty: it.qty, price: it.price, total: lineTotal(it)};
-      }),
-    total: grandTotal(),
-    pay: {...state.pay},
-    date: new Date().toLocaleDateString('ar-EG'),
-    createdAt: Date.now()
-  };
-  const ok = await saveInvoiceToStorage(invoice);
-  if(ok){
+      });
+    const computedTotal = Math.round((savedItems.reduce((s, it) => s + (Number(it.total) || 0), 0) + Number.EPSILON) * 100) / 100;
+    const invoice = {
+      id: Date.now().toString(36) + Math.random().toString(36).slice(2,7),
+      number: invoiceNumber,
+      type: state.type,
+      shopName,
+      deviceName: deviceName || "عام",
+      store: state.store || savedUserInventory || "مخزون رئيسي",
+      party: state.party,
+      area: state.area,
+      fromStore: state.fromStore,
+      toStore: state.toStore,
+      note: state.note,
+      items: savedItems,
+      total: computedTotal,
+      pay: {...state.pay},
+      date: new Date().toLocaleDateString('ar-EG'),
+      createdAt: Date.now()
+    };
+    const ok = await saveInvoiceToStorage(invoice);
+    if(!ok){
+      alert('⚠️ تعذّر حفظ الفاتورة — قد تكون مساحة التخزين على الجهاز ممتلئة!\nصدّر الفواتير القديمة أو تواصل مع الإدارة قبل إغلاق الصفحة.');
+      return;
+    }
     try { await adjustStockForInvoice(invoice, false); } catch(e){ console.error(e); }
+    showToast('تم حفظ الفاتورة بنجاح ✅');
+
+    // عرض الفاتورة فوراً للمستخدم
+    openReceipt(invoice);
+    resetForm();
+
+    // الترحيل في الخلفية عشان ميعطلش الواجهة
+    syncInvoiceToSheet(invoice).then(sync => {
+      if(sync && sync.ok) showToast('الفاتورة ترحّلت للإكسل ✅');
+      else showToast('الفاتورة هتترحّل للإكسل أول ما النت يرجع');
+    }).catch(()=>{});
+  } finally {
+    isSavingInvoice = false;
+    updateSaveEnabled();
   }
-  showToast(ok ? 'تم حفظ الفاتورة بنجاح ✅' : 'الفاتورة اتحفظت مؤقت بس حصلت مشكلة في التخزين');
-
-  // عرض الفاتورة فوراً للمستخدم
-  openReceipt(invoice);
-  resetForm();
-
-  // الترحيل في الخلفية عشان ميعطلش الواجهة
-  syncInvoiceToSheet(invoice).then(sync => {
-    if(sync && sync.ok) showToast('الفاتورة ترحّلت للإكسل ✅');
-    else showToast('الفاتورة هتترحّل للإكسل أول ما النت يرجع');
-  }).catch(()=>{});
 });
 
 function showToast(msg){
