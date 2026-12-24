@@ -2102,6 +2102,9 @@ window.addEventListener('online', () => retryPendingSyncs(false));
 document.addEventListener('visibilitychange', () => {
   if(document.visibilityState === 'visible' && navigator.onLine) retryPendingSyncs(false);
 });
+setTimeout(() => {
+  if(navigator.onLine) retryPendingSyncs(false);
+}, 3000);
 setInterval(() => {
   if(document.visibilityState === 'visible' && navigator.onLine) retryPendingSyncs(false);
 }, 60000);
