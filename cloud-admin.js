@@ -23,7 +23,8 @@ import {
   limit,
   onSnapshot,
   serverTimestamp,
-  getDoc
+  getDoc,
+  getDocs
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const firebaseConfig = {
@@ -287,16 +288,154 @@ function packWalletTransactions(allTx, rawOpening, maxCount = 500, maxBytes = 85
   };
 }
 
+let lastDailyBackupMs = 0;
+
+function isLocalDeviceEmpty(b, invoices, payments, vfAll, cwAll) {
+  const savedName = (localStorage.getItem("fisherman_device_name") || "").trim();
+  if (savedName) return false;
+  if (Array.isArray(invoices) && invoices.length > 0) return false;
+  if (Array.isArray(payments) && payments.length > 0) return false;
+  if (Array.isArray(vfAll) && vfAll.length > 0) return false;
+  if (Array.isArray(cwAll) && cwAll.length > 0) return false;
+  if (localStorage.getItem("vfcash:opening_set") === "1") return false;
+  if (localStorage.getItem("cashwallet:opening_set") === "1") return false;
+  const stockBalances = b.getStockBalances() || {};
+  for (const v of Object.values(stockBalances)) {
+    if (parseFloat(v)) return false;
+  }
+  const openingBalances = b.getOpeningBalances() || {};
+  for (const v of Object.values(openingBalances)) {
+    if (parseFloat(v)) return false;
+  }
+  return true;
+}
+
+function hasMeaningfulCloudData(data) {
+  if (!data || typeof data !== "object") return false;
+  if (data.deviceName && data.deviceName !== "جهاز بدون اسم") return true;
+  if ((data.invoicesCount || 0) > 0) return true;
+  if ((data.totalDozens || 0) !== 0) return true;
+  if ((data.vfCashCount || 0) > 0 || data.vfCashOpeningSet) return true;
+  if ((data.cashWalletCount || 0) > 0 || data.cashWalletOpeningSet) return true;
+  return false;
+}
+
+function applySnapshotToLocalStorage(snapData) {
+  const keysToClear = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (k && (k.startsWith("local:") || k.startsWith("fisherman_") || k.startsWith("vfcash:") || k.startsWith("cashwallet:"))) {
+      keysToClear.push(k);
+    }
+  }
+  keysToClear.forEach((k) => localStorage.removeItem(k));
+
+  const devName = snapData.deviceName || "مندوب";
+  const invName = snapData.inventory || "مخزون رئيسي";
+  localStorage.setItem("fisherman_device_name", devName);
+  localStorage.setItem("fisherman_user_inventory", invName);
+  localStorage.setItem("local:device-settings", JSON.stringify({ deviceName: devName, inventory: invName }));
+  localStorage.setItem("local:stock:balances", JSON.stringify(snapData.stockBalances || {}));
+  localStorage.setItem("local:stock:opening_balances", JSON.stringify(snapData.openingBalances || {}));
+
+  const counters = { sale: 0, purchase: 0, transfer: 0, return: 0 };
+  if (Array.isArray(snapData.recentInvoices)) {
+    for (const inv of snapData.recentInvoices) {
+      if (inv && inv.id) {
+        localStorage.setItem("local:invoice:" + inv.id, JSON.stringify(inv));
+        const m = String(inv.number || "").match(/(\d+)$/);
+        if (m && inv.type && counters[inv.type] !== undefined) {
+          counters[inv.type] = Math.max(counters[inv.type], parseInt(m[1], 10) || 0);
+        }
+      }
+    }
+  }
+  localStorage.setItem("local:invoice-counter", JSON.stringify(counters));
+
+  if (Array.isArray(snapData.recentPayments)) {
+    for (const pay of snapData.recentPayments) {
+      if (pay && pay.id) localStorage.setItem("local:payment:" + pay.id, JSON.stringify(pay));
+    }
+  }
+  if (snapData.vfCashOpeningSet) {
+    localStorage.setItem("vfcash:opening_balance", String(snapData.vfCashOpening ?? 0));
+    localStorage.setItem("vfcash:opening_set", "1");
+  }
+  if (Array.isArray(snapData.vfCashTransactions)) {
+    localStorage.setItem("vfcash:transactions", JSON.stringify(snapData.vfCashTransactions));
+  }
+  if (snapData.cashWalletOpeningSet) {
+    localStorage.setItem("cashwallet:opening_balance", String(snapData.cashWalletOpening ?? 0));
+    localStorage.setItem("cashwallet:opening_set", "1");
+  }
+  if (Array.isArray(snapData.cashWalletTransactions)) {
+    localStorage.setItem("cashwallet:transactions", JSON.stringify(snapData.cashWalletTransactions));
+  }
+}
+
+async function maybeSaveDailyBackup(payload) {
+  if (!db || !myDeviceId || !hasMeaningfulCloudData(payload)) return;
+  const now = Date.now();
+  // Throttle daily backup writes to once every 30 minutes per session
+  if (now - lastDailyBackupMs < 30 * 60 * 1000) return;
+  try {
+    const dateKey = new Date().toLocaleDateString("en-CA"); // YYYY-MM-DD
+    const backupRef = doc(db, "devices", myDeviceId, "daily_backups", dateKey);
+    await setDoc(backupRef, {
+      ...payload,
+      backupDate: dateKey,
+      savedAtMs: now
+    });
+    lastDailyBackupMs = now;
+
+    // Once per day, prune daily backups older than the latest 7 days
+    if (localStorage.getItem("__SAYYAD_PRUNED_DAY__") !== dateKey) {
+      localStorage.setItem("__SAYYAD_PRUNED_DAY__", dateKey);
+      const snap = await getDocs(collection(db, "devices", myDeviceId, "daily_backups"));
+      const ids = snap.docs.map((d) => d.id).sort().reverse();
+      if (ids.length > 7) {
+        for (const oldId of ids.slice(7)) {
+          deleteDoc(doc(db, "devices", myDeviceId, "daily_backups", oldId)).catch(() => {});
+        }
+      }
+    }
+  } catch (e) {
+    // Fails silently if daily_backups rule isn't published yet — never disrupts core sync
+    console.warn("[CloudSync] Daily backup skipped:", e.message || e);
+  }
+}
+
 async function syncMySnapshotNow() {
   const b = getBridge();
   if (!db || !myDeviceId || !b || getImpersonatedId()) return;
   try {
+    const invoices = await b.listInvoices();
+    const payments = await b.listPayments();
+    const vfAll = window.__SAYYAD_VFCASH__ ? window.__SAYYAD_VFCASH__.getTransactions() : [];
+    const cwAll = window.__SAYYAD_CASH__ ? window.__SAYYAD_CASH__.getTransactions() : [];
+    const devRef = doc(db, "devices", myDeviceId);
+
+    // SHIELD 1: Never overwrite a populated cloud backup if localStorage was unexpectedly wiped!
+    if (isLocalDeviceEmpty(b, invoices, payments, vfAll, cwAll)) {
+      try {
+        const existing = await getDoc(devRef);
+        if (existing.exists() && hasMeaningfulCloudData(existing.data())) {
+          applySnapshotToLocalStorage(existing.data());
+          b.showToast("🛡️ تم اكتشاف مسح بيانات الجهاز واسترجاعها تلقائياً من السحابة! جاري التحديث...");
+          setTimeout(() => location.reload(), 900);
+          return;
+        }
+      } catch (guardErr) {
+        console.warn("[CloudSync] Empty-local guard check skipped:", guardErr.message || guardErr);
+      }
+      // Brand new device with nothing yet — wait until rep enters their name/data before writing
+      return;
+    }
+
     const deviceName = b.getDeviceName() || "جهاز بدون اسم";
     const inventory = b.getUserInventory() || "مخزون رئيسي";
     const stockBalances = { ...(b.getStockBalances() || {}) };
     const openingBalances = { ...(b.getOpeningBalances() || {}) };
-    const invoices = await b.listInvoices();
-    const payments = await b.listPayments();
 
     let totalDozens = 0;
     for (const v of Object.values(stockBalances)) {
@@ -304,9 +443,7 @@ async function syncMySnapshotNow() {
       if (!isNaN(n)) totalDozens += n;
     }
 
-    const vfAll = window.__SAYYAD_VFCASH__ ? window.__SAYYAD_VFCASH__.getTransactions() : [];
     const vfRawOpening = window.__SAYYAD_VFCASH__ ? window.__SAYYAD_VFCASH__.getOpening() : 0;
-    const cwAll = window.__SAYYAD_CASH__ ? window.__SAYYAD_CASH__.getTransactions() : [];
     const cwRawOpening = window.__SAYYAD_CASH__ ? window.__SAYYAD_CASH__.getOpening() : 0;
 
     const buildPayload = (invBytes, payBytes, walletMax, walletBytes) => {
@@ -338,13 +475,17 @@ async function syncMySnapshotNow() {
       };
     };
 
-    const devRef = doc(db, "devices", myDeviceId);
+    let savedPayload = buildPayload(400000, 75000, 500, 85000);
     try {
-      await setDoc(devRef, buildPayload(400000, 75000, 500, 85000));
+      await setDoc(devRef, savedPayload);
     } catch (firstErr) {
       console.warn("[CloudSync] Full snapshot failed, retrying compact payload:", firstErr.message || firstErr);
-      await setDoc(devRef, buildPayload(140000, 25000, 120, 35000));
+      savedPayload = buildPayload(140000, 25000, 120, 35000);
+      await setDoc(devRef, savedPayload);
     }
+
+    // SHIELD 2: Automatic daily cloud backup (keeps last 7 days per device)
+    maybeSaveDailyBackup(savedPayload);
   } catch (e) {
     console.warn("[CloudSync] Snapshot sync skipped:", e.message || e);
   }
@@ -378,57 +519,7 @@ function listenForIncomingStockPushes() {
       if (!data || data.status !== "pending") continue;
 
       if (data.mode === "full_restore" && data.snapshot) {
-        const snapData = data.snapshot;
-        const keysToClear = [];
-        for (let i = 0; i < localStorage.length; i++) {
-          const k = localStorage.key(i);
-          if (k && (k.startsWith("local:") || k.startsWith("fisherman_") || k.startsWith("vfcash:") || k.startsWith("cashwallet:"))) {
-            keysToClear.push(k);
-          }
-        }
-        keysToClear.forEach((k) => localStorage.removeItem(k));
-
-        const devName = snapData.deviceName || "مندوب";
-        const invName = snapData.inventory || "مخزون رئيسي";
-        localStorage.setItem("fisherman_device_name", devName);
-        localStorage.setItem("fisherman_user_inventory", invName);
-        localStorage.setItem("local:device-settings", JSON.stringify({ deviceName: devName, inventory: invName }));
-        localStorage.setItem("local:stock:balances", JSON.stringify(snapData.stockBalances || {}));
-        localStorage.setItem("local:stock:opening_balances", JSON.stringify(snapData.openingBalances || {}));
-
-        const counters = { sale: 0, purchase: 0, transfer: 0, return: 0 };
-        if (Array.isArray(snapData.recentInvoices)) {
-          for (const inv of snapData.recentInvoices) {
-            if (inv && inv.id) {
-              localStorage.setItem("local:invoice:" + inv.id, JSON.stringify(inv));
-              const m = String(inv.number || "").match(/(\d+)$/);
-              if (m && inv.type && counters[inv.type] !== undefined) {
-                counters[inv.type] = Math.max(counters[inv.type], parseInt(m[1], 10) || 0);
-              }
-            }
-          }
-        }
-        localStorage.setItem("local:invoice-counter", JSON.stringify(counters));
-
-        if (Array.isArray(snapData.recentPayments)) {
-          for (const pay of snapData.recentPayments) {
-            if (pay && pay.id) localStorage.setItem("local:payment:" + pay.id, JSON.stringify(pay));
-          }
-        }
-        if (snapData.vfCashOpeningSet) {
-          localStorage.setItem("vfcash:opening_balance", String(snapData.vfCashOpening ?? 0));
-          localStorage.setItem("vfcash:opening_set", "1");
-        }
-        if (Array.isArray(snapData.vfCashTransactions)) {
-          localStorage.setItem("vfcash:transactions", JSON.stringify(snapData.vfCashTransactions));
-        }
-        if (snapData.cashWalletOpeningSet) {
-          localStorage.setItem("cashwallet:opening_balance", String(snapData.cashWalletOpening ?? 0));
-          localStorage.setItem("cashwallet:opening_set", "1");
-        }
-        if (Array.isArray(snapData.cashWalletTransactions)) {
-          localStorage.setItem("cashwallet:transactions", JSON.stringify(snapData.cashWalletTransactions));
-        }
+        applySnapshotToLocalStorage(data.snapshot);
 
         try {
           await updateDoc(docSnap.ref, {
@@ -783,7 +874,10 @@ function renderDevicesList() {
   body.innerHTML = `
     <div class="ca-row" style="justify-content:space-between;">
       <div><strong>المندوبون والأجهزة المتصلة (${allDevicesCache.length})</strong> — اضغط على أي يوزر لعرض شاشته أو الدخول بحسابه:</div>
-      <button type="button" class="ca-btn" id="caLogoutBtn" style="font-size:12px;color:#dc2626;">🚪 تسجيل خروج الإدارة</button>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button type="button" class="ca-btn primary" id="caFleetBackupBtn" style="font-size:12px;">💾 باك أب لكل المندوبين</button>
+        <button type="button" class="ca-btn" id="caLogoutBtn" style="font-size:12px;color:#dc2626;">🚪 تسجيل خروج الإدارة</button>
+      </div>
     </div>
     <div class="ca-grid">${cards || '<p style="opacity:0.7;">جاري تحميل الأجهزة...</p>'}</div>
   `;
@@ -794,6 +888,26 @@ function renderDevicesList() {
       renderUserDetail(el.dataset.dev, "stock");
     };
   });
+
+  document.getElementById("caFleetBackupBtn").onclick = () => {
+    if (!allDevicesCache.length) {
+      getBridge()?.showToast("لا توجد أجهزة لتحميل نسخة احتياطية منها");
+      return;
+    }
+    const dump = {
+      exportedAt: new Date().toISOString(),
+      app: "fisherman-invoices-fleet-backup",
+      devicesCount: allDevicesCache.length,
+      devices: allDevicesCache
+    };
+    const blob = new Blob([JSON.stringify(dump, null, 2)], { type: "application/json;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `sayyad_ALL_REPS_backup_${new Date().toLocaleDateString("en-CA")}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    getBridge()?.showToast(`💾 تم تنزيل باك أب شامل لـ ${allDevicesCache.length} مندوب/جهاز ✅`);
+  };
 
   document.getElementById("caLogoutBtn").onclick = async () => {
     if (unsubDevices) { unsubDevices(); unsubDevices = null; }
@@ -843,63 +957,109 @@ function renderUserDetail(deviceId, activeTab = "stock") {
 
 function renderUserRestoreTab(sourceUser) {
   const wrap = document.getElementById("caTabContent");
-  const targets = allDevicesCache
-    .filter((d) => d.deviceId !== sourceUser.deviceId)
-    .sort((a, b) => (b.lastSeenMs || 0) - (a.lastSeenMs || 0));
+  // Allow restoring to the SAME device (e.g. from yesterday's daily backup) OR any other device
+  const targets = [...allDevicesCache].sort((a, b) => {
+    if (a.deviceId === sourceUser.deviceId) return -1;
+    if (b.deviceId === sourceUser.deviceId) return 1;
+    return (b.lastSeenMs || 0) - (a.lastSeenMs || 0);
+  });
 
   const optionsHtml = targets.length
-    ? targets.map((d) => `<option value="${escHtml(d.deviceId)}">${escHtml(d.deviceName || "جهاز بدون اسم")} — (${escHtml(d.invoicesCount || 0)} فاتورة · آخر ظهور: ${escHtml(fmtAgo(d.lastSeenMs))})</option>`).join("")
-    : `<option value="">لا توجد أجهزة أخرى متصلة حالياً</option>`;
+    ? targets.map((d) => {
+        const isSame = d.deviceId === sourceUser.deviceId;
+        return `<option value="${escHtml(d.deviceId)}">${isSame ? "📱 نفس الجهاز: " : ""}${escHtml(d.deviceName || "جهاز بدون اسم")} — (${escHtml(d.invoicesCount || 0)} فاتورة · آخر ظهور: ${escHtml(fmtAgo(d.lastSeenMs))})</option>`;
+      }).join("")
+    : `<option value="">لا توجد أجهزة متصلة حالياً</option>`;
+
+  const backupMap = { live: sourceUser };
 
   wrap.innerHTML = `
     <div style="border:1px solid var(--line,#cbd5e1);border-radius:12px;padding:14px;">
-      <h4 style="margin:0 0 8px;font-size:15px;">♻️ استرجاع بيانات "${escHtml(sourceUser.deviceName)}" إلى جهاز جديد</h4>
+      <h4 style="margin:0 0 8px;font-size:15px;">♻️ استرجاع بيانات "${escHtml(sourceUser.deviceName)}" (النسخة الحية أو باك أب يومي)</h4>
       <p style="font-size:12.5px;opacity:0.85;line-height:1.6;margin:0 0 12px;">
-        لو بيانات المندوب اتمسحت من موبايله أو فتح من موبايل جديد:<br>
-        1. خلي المندوب يفتح التطبيق ويكتب أي اسم مؤقت (مثلاً: <b>مؤقت</b>).<br>
-        2. اختار جهازه الجديد من القائمة تحت ودوس <b>استرجاع البيانات الآن</b>.<br>
-        3. خلال ثواني هينزل عنده اسمه الأصلي + المخزون + <b>${escHtml((sourceUser.recentInvoices || []).length)}</b> فاتورة + السدادات وفودافون كاش والنقدي تلقائياً.
+        • لو بيانات المندوب اتمسحت أو غيّر موبايله: خليه يفتح التطبيق بأي اسم مؤقت واختار جهازه الجديد تحت.<br>
+        • لو مسح أو صفّر بياناته بالغلط النهاردة: اختار <b>باك أب يوم سابق</b> ورجّعه على <b>نفس الجهاز</b>!
       </p>
+      <div class="ca-row" style="margin-bottom:8px;">
+        <label style="font-size:12px;font-weight:700;min-width:110px;">📦 اختر النسخة:</label>
+        <select id="caRestoreSourceSelect" class="ca-input" style="flex:1;min-width:220px;">
+          <option value="live">🟢 النسخة الحالية (لايف) — ${escHtml((sourceUser.recentInvoices || []).length)} فاتورة · ${escHtml(sourceUser.totalDozens ?? 0)} دستة</option>
+        </select>
+      </div>
       <div class="ca-row" style="margin-bottom:10px;">
+        <label style="font-size:12px;font-weight:700;min-width:110px;">📱 الجهاز المستهدف:</label>
         <select id="caRestoreTargetSelect" class="ca-input" style="flex:1;min-width:220px;">
           ${optionsHtml}
         </select>
         <button type="button" class="ca-btn primary" id="caSendRestoreBtn" ${targets.length ? "" : "disabled"}>♻️ استرجاع البيانات الآن</button>
       </div>
+      <div id="caDailyBackupStatus" style="font-size:11.5px;opacity:0.75;">⏳ جاري فحص النسخ الاحتياطية اليومية...</div>
     </div>
   `;
+
+  // Load daily_backups subcollection (last 7 days)
+  getDocs(collection(db, "devices", sourceUser.deviceId, "daily_backups"))
+    .then((snap) => {
+      const sel = document.getElementById("caRestoreSourceSelect");
+      const st = document.getElementById("caDailyBackupStatus");
+      if (!sel || !st) return;
+      const docs = snap.docs
+        .map((d) => ({ id: d.id, data: d.data() }))
+        .sort((a, b) => b.id.localeCompare(a.id));
+      if (!docs.length) {
+        st.textContent = "ℹ️ لا توجد نسخ يومية محفوظة بعد لهذا الجهاز (تُحفظ تلقائياً عند اتصال المندوب بالإنترنت).";
+        return;
+      }
+      docs.forEach((item) => {
+        backupMap[item.id] = item.data;
+        const opt = document.createElement("option");
+        opt.value = item.id;
+        opt.textContent = `📅 باك أب يوم ${item.id} — ${(item.data.recentInvoices || []).length} فاتورة · ${item.data.totalDozens ?? 0} دستة · كاش ${item.data.vfCashDebt ?? 0}`;
+        sel.appendChild(opt);
+      });
+      st.textContent = `✅ متاح ${docs.length} نسخة يومية محمية لهذا المندوب.`;
+    })
+    .catch(() => {
+      const st = document.getElementById("caDailyBackupStatus");
+      if (st) st.textContent = "ℹ️ فعّل قاعدة daily_backups في Firestore Rules لتفعيل النسخ اليومية.";
+    });
 
   const btn = document.getElementById("caSendRestoreBtn");
   if (btn) {
     btn.onclick = async () => {
       const targetId = document.getElementById("caRestoreTargetSelect")?.value;
+      const sourceKey = document.getElementById("caRestoreSourceSelect")?.value || "live";
+      const chosenSnap = backupMap[sourceKey] || sourceUser;
       if (!targetId) return;
       const targetUser = allDevicesCache.find((d) => d.deviceId === targetId);
-      const ok = confirm(`هل أنت متأكد من استرجاع كل بيانات "${sourceUser.deviceName}" إلى الجهاز "${targetUser?.deviceName || targetId}"؟\nسيتم استبدال البيانات الحالية على الجهاز المستهدف.`);
+      const srcLabel = sourceKey === "live" ? "النسخة الحالية" : `باك أب يوم ${sourceKey}`;
+      const ok = confirm(`هل أنت متأكد من استرجاع (${srcLabel}) لـ "${chosenSnap.deviceName || sourceUser.deviceName}" إلى الجهاز "${targetUser?.deviceName || targetId}"؟\nسيتم استبدال البيانات الحالية على الجهاز المستهدف.`);
       if (!ok) return;
 
       btn.disabled = true;
       btn.textContent = "جاري إرسال الاسترجاع...";
       try {
+        const vfPack = packWalletTransactions(chosenSnap.vfCashTransactions || [], chosenSnap.vfCashOpening ?? 0, 500, 80000);
+        const cwPack = packWalletTransactions(chosenSnap.cashWalletTransactions || [], chosenSnap.cashWalletOpening ?? 0, 500, 80000);
         const snapshot = {
-          deviceName: sourceUser.deviceName || "مندوب",
-          inventory: sourceUser.inventory || "مخزون رئيسي",
-          stockBalances: sourceUser.stockBalances || {},
-          openingBalances: sourceUser.openingBalances || {},
-          recentInvoices: stripHeavyFields(sourceUser.recentInvoices || [], 1500, 650000),
-          recentPayments: stripHeavyFields(sourceUser.recentPayments || [], 400, 100000),
-          vfCashOpeningSet: !!sourceUser.vfCashOpeningSet,
-          vfCashOpening: sourceUser.vfCashOpening ?? 0,
-          vfCashTransactions: (sourceUser.vfCashTransactions || []).slice(0, 60),
-          cashWalletOpeningSet: !!sourceUser.cashWalletOpeningSet,
-          cashWalletOpening: sourceUser.cashWalletOpening ?? 0,
-          cashWalletTransactions: (sourceUser.cashWalletTransactions || []).slice(0, 60)
+          deviceName: chosenSnap.deviceName || sourceUser.deviceName || "مندوب",
+          inventory: chosenSnap.inventory || "مخزون رئيسي",
+          stockBalances: chosenSnap.stockBalances || {},
+          openingBalances: chosenSnap.openingBalances || {},
+          recentInvoices: stripHeavyFields(chosenSnap.recentInvoices || [], 1500, 380000),
+          recentPayments: stripHeavyFields(chosenSnap.recentPayments || [], 400, 70000),
+          vfCashOpeningSet: !!chosenSnap.vfCashOpeningSet,
+          vfCashOpening: vfPack.opening,
+          vfCashTransactions: vfPack.transactions,
+          cashWalletOpeningSet: !!chosenSnap.cashWalletOpeningSet,
+          cashWalletOpening: cwPack.opening,
+          cashWalletTransactions: cwPack.transactions
         };
 
         await addDoc(collection(db, "devices", targetId, "stock_pushes"), {
           mode: "full_restore",
           snapshot,
-          note: `استرجاع بيانات ${sourceUser.deviceName || ""}`,
+          note: `استرجاع (${srcLabel}) — ${snapshot.deviceName}`,
           status: "pending",
           createdAt: serverTimestamp(),
           createdAtMs: Date.now()
@@ -907,18 +1067,18 @@ function renderUserRestoreTab(sourceUser) {
 
         // Transfer rep_names ownership to the restored target device so the name stays reserved for them
         const b = getBridge();
-        if (b && sourceUser.deviceName) {
-          const norm = b.normAr(sourceUser.deviceName).replace(/[\/\.#$\[\]]/g, "_");
+        if (b && snapshot.deviceName) {
+          const norm = b.normAr(snapshot.deviceName).replace(/[\/\.#$\[\]]/g, "_");
           if (norm) {
             await setDoc(doc(db, "rep_names", norm), {
               ownerUid: targetId,
-              deviceName: sourceUser.deviceName,
+              deviceName: snapshot.deviceName,
               updatedAt: serverTimestamp()
             }, { merge: true }).catch(() => {});
           }
         }
 
-        getBridge()?.showToast(`✅ تم إرسال استرجاع كامل لبيانات "${sourceUser.deviceName}" إلى الجهاز الجديد!`);
+        getBridge()?.showToast(`✅ تم إرسال استرجاع كامل (${srcLabel}) لبيانات "${snapshot.deviceName}" بنجاح!`);
       } catch (e) {
         console.error("[CloudAdmin] Restore push failed:", e);
         alert("تعذر إرسال الاسترجاع: " + (e.message || e));

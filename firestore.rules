@@ -32,6 +32,12 @@ service cloud.firestore {
         );
         allow delete: if isAdmin();
       }
+
+      // Automatic daily cloud backups (last 7 days per device)
+      match /daily_backups/{dateKey} {
+        allow read: if isAdmin() || (isSignedIn() && request.auth.uid == deviceId);
+        allow create, update, delete: if isAdmin() || (isSignedIn() && request.auth.uid == deviceId);
+      }
     }
 
     // Atomic unique rep name reservation (prevents two reps taking the same name)
