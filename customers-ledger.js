@@ -84,17 +84,22 @@
       if (cleanCode !== "") existing.code = cleanCode;
       if (phone !== undefined && String(phone).trim() !== "") existing.phone = String(phone).trim();
       // Only Admin with an EXPLICIT value can modify opening debt — saving a phone/area NEVER zeroes it!
-      if (validExplicitDebt) existing.openingDebt = Math.round(parsedDebt * 100) / 100;
+      if (validExplicitDebt) {
+        existing.openingDebt = Math.round(parsedDebt * 100) / 100;
+        existing.openingAsOfMs = Date.now();
+      }
       existing.updatedAt = Date.now();
     } else {
+      const nowMs = Date.now();
       existing = {
-        id: "cust_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6),
+        id: "cust_" + nowMs.toString(36) + "_" + Math.random().toString(36).slice(2, 6),
         name: cleanName,
         area: String(area || "").trim(),
         code: cleanCode,
         phone: String(phone || "").trim(),
         openingDebt: validExplicitDebt ? Math.round(parsedDebt * 100) / 100 : 0,
-        createdAt: Date.now()
+        openingAsOfMs: validExplicitDebt ? nowMs : 0,
+        createdAt: nowMs
       };
       masterCustomers.push(existing);
     }
@@ -129,6 +134,7 @@
           code: meta.code || "",
           phone: meta.phone || "",
           openingDebt: Number(meta.openingDebt) || 0,
+          openingAsOfMs: Number(meta.openingAsOfMs) || 0,
           isMaster: !!meta.isMaster,
           salesTotal: 0,
           returnsTotal: 0,
@@ -145,6 +151,7 @@
           rec.isMaster = true;
           rec.name = clean;
           rec.openingDebt = Number(meta.openingDebt) || 0;
+          rec.openingAsOfMs = Number(meta.openingAsOfMs) || 0;
         }
         if (!rec.area && meta.area) rec.area = meta.area;
         if (!rec.code && meta.code) rec.code = meta.code;
@@ -160,16 +167,17 @@
         code: c.code,
         phone: c.phone,
         openingDebt: c.openingDebt,
+        openingAsOfMs: c.openingAsOfMs || 0,
         isMaster: true
       });
       if (rec && rec.openingDebt !== 0) {
         rec.events.push({
-          ts: c.createdAt || 0,
-          date: "رصيد افتتاحي",
-          dateIso: "",
+          ts: rec.openingAsOfMs || c.createdAt || 0,
+          date: rec.openingAsOfMs ? new Date(rec.openingAsOfMs).toLocaleDateString("ar-EG") : "رصيد افتتاحي",
+          dateIso: rec.openingAsOfMs ? new Date(rec.openingAsOfMs).toLocaleDateString("en-CA") : "",
           ref: "افتتاحي",
           op: "رصيد سابق",
-          note: "مديونية سابقة / رصيد افتتاحي",
+          note: rec.openingAsOfMs ? "مديونية سابقة / رصيد افتتاحي (تُحسب الحركات التالية فقط)" : "مديونية سابقة / رصيد افتتاحي",
           debit: rec.openingDebt > 0 ? rec.openingDebt : 0,
           credit: rec.openingDebt < 0 ? Math.abs(rec.openingDebt) : 0
         });
@@ -185,6 +193,8 @@
       const dLabel = inv.date || (inv.createdAt ? new Date(inv.createdAt).toLocaleDateString("ar-EG") : "");
       const dIso = inv.dateIso || (inv.createdAt ? new Date(inv.createdAt).toLocaleDateString("en-CA") : "");
       const ts = inv.createdAt || 0;
+      // Skip historical invoices created BEFORE the Admin uploaded this customer's opening balance
+      if (rec.openingAsOfMs > 0 && ts < rec.openingAsOfMs) continue;
 
       if (inv.type === "return") {
         rec.returnsTotal += tot;
@@ -308,11 +318,13 @@
       if (!p) continue;
       const rec = ensure(p.party);
       if (!rec) continue;
+      const ts = p.createdAt || 0;
+      if (rec.openingAsOfMs > 0 && ts < rec.openingAsOfMs) continue;
       const amt = Number(p.amount || p.total) || 0;
       if (amt <= 0) continue;
       rec.paymentsTotal += amt;
       rec.events.push({
-        ts: p.createdAt || 0,
+        ts,
         date: p.date || "",
         dateIso: p.dateIso || (p.createdAt ? new Date(p.createdAt).toLocaleDateString("en-CA") : ""),
         ref: p.number || "سداد",
@@ -330,11 +342,13 @@
       if (!tx.customer || !String(tx.customer).trim()) continue;
       const rec = ensure(tx.customer);
       if (!rec) continue;
+      const ts = tx.createdAt || 0;
+      if (rec.openingAsOfMs > 0 && ts < rec.openingAsOfMs) continue;
       const amt = parseFloat(tx.amount) || 0;
       if (amt <= 0) continue;
       rec.walletCashIn += amt;
       rec.events.push({
-        ts: tx.createdAt || 0,
+        ts,
         date: tx.dateStr || "",
         dateIso: tx.dateStr || "",
         ref: "نقدي",
@@ -352,6 +366,8 @@
       if (!tx.customer || !String(tx.customer).trim()) continue;
       const rec = ensure(tx.customer);
       if (!rec) continue;
+      const ts = tx.createdAt || 0;
+      if (rec.openingAsOfMs > 0 && ts < rec.openingAsOfMs) continue;
       const amt = parseFloat(tx.amount) || 0;
       if (amt <= 0) continue;
       rec.walletVfIn += amt;
