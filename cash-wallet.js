@@ -8,7 +8,7 @@
   const DEFAULT_CASH_SHEET_URL = "";
 
   let cwTransactions = [];
-  let draftRows = [{ id: 1, type: "receive", amount: "", note: "" }];
+  let draftRows = [{ id: 1, type: "receive", amount: "", note: "", customer: "" }];
   let draftSeq = 2;
   const syncingIds = new Set();
   let isSavingBatch = false;
@@ -213,9 +213,21 @@
     el.textContent = `${validCount} بند · الصافي: ${sign}${fmtNum(net)} ج.م`;
   }
 
+  function refreshCustomerDatalist() {
+    let dl = document.getElementById("cwCustomerDatalist");
+    if (!dl) {
+      dl = document.createElement("datalist");
+      dl.id = "cwCustomerDatalist";
+      document.body.appendChild(dl);
+    }
+    const names = window.__SAYYAD_CUSTOMERS__ ? window.__SAYYAD_CUSTOMERS__.getAllNames() : [];
+    dl.innerHTML = names.map((n) => `<option value="${escHtml(n)}"></option>`).join("");
+  }
+
   function renderDraftRows() {
     const wrap = document.getElementById("cwDraftRows");
     if (!wrap) return;
+    refreshCustomerDatalist();
     wrap.innerHTML = draftRows.map((row, idx) => `
       <div class="cw-draft-row" data-rid="${row.id}">
         <div class="cw-draft-head">
@@ -230,6 +242,10 @@
           <input type="number" step="any" min="0.01" data-field="amount" placeholder="المبلغ *" value="${row.amount}" />
           <input type="text" data-field="note" placeholder="البيان (إجباري) *" value="${String(row.note || "").replace(/"/g, "&quot;")}" />
         </div>
+        ${row.type === "receive" ? `
+        <div style="margin-top:6px;">
+          <input type="text" list="cwCustomerDatalist" data-field="customer" placeholder="👤 العميل (اختياري — يُخصم من مديونيته)" value="${escHtml(row.customer || "")}" style="width:100%;padding:8px 10px;border:1px solid var(--line,#cbd5e1);border-radius:8px;font-size:12.5px;background:var(--input-bg,#fff);color:var(--ink,#0f172a);box-sizing:border-box;" />
+        </div>` : ""}
       </div>
     `).join("");
 
@@ -246,6 +262,7 @@
             renderDraftRows();
           } else {
             row.type = act;
+            if (act === "send") row.customer = "";
             renderDraftRows();
           }
         };
@@ -253,8 +270,10 @@
 
       const amtEl = box.querySelector('input[data-field="amount"]');
       const noteEl = box.querySelector('input[data-field="note"]');
+      const custEl = box.querySelector('input[data-field="customer"]');
       amtEl.oninput = () => { row.amount = amtEl.value; updateBatchPreview(); };
       noteEl.oninput = () => { row.note = noteEl.value; };
+      if (custEl) custEl.oninput = () => { row.customer = custEl.value; };
     });
 
     updateBatchPreview();
@@ -307,6 +326,7 @@
           <div style="flex:1;min-width:0;">
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px;">
               <span class="cw-tx-badge ${isRec ? "receive" : "send"}">${isRec ? "📥 استلام" : "📤 تسليم"}</span>
+              ${tx.customer ? `<span style="font-size:11px;background:#ecfdf5;color:#065f46;border:1px solid #a7f3d0;padding:1px 7px;border-radius:999px;font-weight:800;">👤 ${escHtml(tx.customer)}</span>` : ""}
               <strong style="font-size:14px;">${escHtml(tx.note)}</strong>
             </div>
             <div style="font-size:11px;opacity:0.72;">
@@ -315,7 +335,9 @@
           </div>
           <div style="text-align:left;display:flex;align-items:center;gap:8px;">
             <div class="cw-tx-amt ${isRec ? "receive" : "send"}">${isRec ? "+" : "-"}${fmtNum(tx.amount)}</div>
-            <button type="button" class="icon-btn cw-del-btn" data-id="${escHtml(tx.id)}" title="حذف الحركة" style="padding:4px 8px;font-size:12px;">🗑️</button>
+            ${(tx.sourceInvoiceId || tx.sourcePaymentId)
+              ? `<span title="حركة مرتبطة تلقائياً بفاتورة أو سداد — تُحذف تلقائياً عند حذف الفاتورة" style="font-size:10.5px;background:var(--surface-subtle,#f1f5f9);color:var(--ink-soft,#64748b);border:1px solid var(--line,#cbd5e1);padding:2px 6px;border-radius:6px;font-weight:700;">🔗 تلقائي</span>`
+              : `<button type="button" class="icon-btn cw-del-btn" data-id="${escHtml(tx.id)}" title="حذف الحركة" style="padding:4px 8px;font-size:12px;">🗑️</button>`}
           </div>
         </div>
       `;
@@ -323,10 +345,16 @@
 
     listEl.querySelectorAll(".cw-del-btn").forEach((btn) => {
       btn.onclick = () => {
+        const targetTx = cwTransactions.find((t) => t.id === btn.dataset.id);
+        if (targetTx && (targetTx.sourceInvoiceId || targetTx.sourcePaymentId)) {
+          window.__SAYYAD_BRIDGE__?.showToast("🔒 هذه الحركة مرتبطة بفاتورة/سداد — احذف الفاتورة الأصلية لحذفها");
+          return;
+        }
         if (!confirm("هل تريد حذف هذه الحركة من خزينة النقدي؟")) return;
         cwTransactions = cwTransactions.filter((t) => t.id !== btn.dataset.id);
         saveTransactions();
         renderCashWalletScreen();
+        if (window.__SAYYAD_CUSTOMERS__) window.__SAYYAD_CUSTOMERS__.refreshUI();
         window.__SAYYAD_BRIDGE__?.showToast("تم حذف الحركة ✅");
       };
     });
@@ -446,6 +474,7 @@
               type: r.type,
               amount,
               note,
+              customer: r.type === "receive" ? String(r.customer || "").trim() : "",
               balanceAfter: runningDebt,
               deviceName: b?.getDeviceName() || "",
               inventory: b?.getUserInventory() || "",
@@ -462,8 +491,9 @@
           }
           saveTransactions();
 
-          draftRows = [{ id: draftSeq++, type: "receive", amount: "", note: "" }];
+          draftRows = [{ id: draftSeq++, type: "receive", amount: "", note: "", customer: "" }];
           renderCashWalletScreen();
+          if (window.__SAYYAD_CUSTOMERS__) window.__SAYYAD_CUSTOMERS__.refreshUI();
 
           const url = getSheetUrl();
           if (url) {
@@ -494,7 +524,79 @@
     window.__SAYYAD_CASH__ = {
       getDebt: () => { loadTransactions(); return computeTotals().debt; },
       getOpening: () => getOpeningBalance(),
-      getTransactions: () => { loadTransactions(); return cwTransactions; }
+      getTransactions: () => { loadTransactions(); return cwTransactions; },
+      recordAutoReceive: ({ amount, customer = "", note = "", sourceInvoiceId = "", sourcePaymentId = "" }) => {
+        const amt = parseFloat(amount);
+        if (!amt || isNaN(amt) || amt <= 0) return;
+        loadTransactions();
+        if (sourceInvoiceId && cwTransactions.some((t) => t.sourceInvoiceId === sourceInvoiceId)) return;
+        if (sourcePaymentId && cwTransactions.some((t) => t.sourcePaymentId === sourcePaymentId)) return;
+        const b = window.__SAYYAD_BRIDGE__;
+        const now = new Date();
+        const nextDebt = Math.round((computeTotals().debt + amt) * 100) / 100;
+        const tx = {
+          id: "cw_auto_" + Date.now() + "_" + Math.random().toString(36).slice(2, 5),
+          type: "receive",
+          amount: amt,
+          note: note || `استلام نقدي${customer ? " - " + customer : ""}`,
+          customer: String(customer || "").trim(),
+          sourceInvoiceId: sourceInvoiceId || "",
+          sourcePaymentId: sourcePaymentId || "",
+          balanceAfter: nextDebt,
+          deviceName: b?.getDeviceName() || "",
+          inventory: b?.getUserInventory() || "",
+          dateStr: now.toLocaleDateString("en-CA"),
+          timeStr: now.toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit" }),
+          createdAt: Date.now(),
+          synced: false
+        };
+        cwTransactions.unshift(tx);
+        saveTransactions();
+        renderCashWalletScreen();
+        if (getSheetUrl()) syncTxToDedicatedSheet(tx).catch(() => {});
+      },
+      recordAutoSend: ({ amount, customer = "", note = "", sourceInvoiceId = "", sourcePaymentId = "" }) => {
+        const amt = parseFloat(amount);
+        if (!amt || isNaN(amt) || amt <= 0) return;
+        loadTransactions();
+        if (sourceInvoiceId && cwTransactions.some((t) => t.sourceInvoiceId === sourceInvoiceId && t.type === "send")) return;
+        const b = window.__SAYYAD_BRIDGE__;
+        const now = new Date();
+        const nextDebt = Math.round((computeTotals().debt - amt) * 100) / 100;
+        const tx = {
+          id: "cw_autosend_" + Date.now() + "_" + Math.random().toString(36).slice(2, 5),
+          type: "send",
+          amount: amt,
+          note: note || `رد نقدي مرتجع${customer ? " - " + customer : ""}`,
+          customer: "",
+          sourceInvoiceId: sourceInvoiceId || "",
+          sourcePaymentId: sourcePaymentId || "",
+          balanceAfter: nextDebt,
+          deviceName: b?.getDeviceName() || "",
+          inventory: b?.getUserInventory() || "",
+          dateStr: now.toLocaleDateString("en-CA"),
+          timeStr: now.toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit" }),
+          createdAt: Date.now(),
+          synced: false
+        };
+        cwTransactions.unshift(tx);
+        saveTransactions();
+        renderCashWalletScreen();
+        if (getSheetUrl()) syncTxToDedicatedSheet(tx).catch(() => {});
+      },
+      removeBySource: ({ sourceInvoiceId = "", sourcePaymentId = "" }) => {
+        loadTransactions();
+        const before = cwTransactions.length;
+        cwTransactions = cwTransactions.filter((t) => {
+          if (sourceInvoiceId && t.sourceInvoiceId === sourceInvoiceId) return false;
+          if (sourcePaymentId && t.sourcePaymentId === sourcePaymentId) return false;
+          return true;
+        });
+        if (cwTransactions.length !== before) {
+          saveTransactions();
+          renderCashWalletScreen();
+        }
+      }
     };
   }
 

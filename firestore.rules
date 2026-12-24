@@ -49,6 +49,12 @@ service cloud.firestore {
         isSignedIn() && resource.data.ownerUid == request.auth.uid
       );
     }
+
+    // Shared customer master list & opening debts (Admin writes, all reps read)
+    match /customers_master/{docId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
   }
 }
 

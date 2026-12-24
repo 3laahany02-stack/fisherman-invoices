@@ -64,6 +64,17 @@ export function escHtml(str) {
     .replace(/'/g, "&#39;");
 }
 
+function isAppStorageKey(k) {
+  return !!(k && (
+    k.startsWith("local:") ||
+    k.startsWith("fisherman_") ||
+    k.startsWith("vfcash:") ||
+    k.startsWith("cashwallet:") ||
+    k.startsWith("customers:") ||
+    k === "customer_phones"
+  ));
+}
+
 function getBridge() {
   return window.__SAYYAD_BRIDGE__ || null;
 }
@@ -628,7 +639,7 @@ function exportFullLocalBackup() {
   const dump = { exportedAt: new Date().toISOString(), app: "fisherman-invoices", data: {} };
   for (let i = 0; i < localStorage.length; i++) {
     const k = localStorage.key(i);
-    if (k && (k.startsWith("local:") || k.startsWith("fisherman_") || k.startsWith("vfcash:") || k.startsWith("cashwallet:"))) {
+    if (isAppStorageKey(k)) {
       dump.data[k] = localStorage.getItem(k);
     }
   }
@@ -652,7 +663,7 @@ async function importFullLocalBackup(file) {
     }
     if (!confirm("سيتم استعادة جميع الفواتير والمخزون وفودافون كاش من هذا الملف. متأكد؟")) return;
     for (const [k, v] of Object.entries(parsed.data)) {
-      if (k.startsWith("local:") || k.startsWith("fisherman_") || k.startsWith("vfcash:") || k.startsWith("cashwallet:")) {
+      if (isAppStorageKey(k)) {
         localStorage.setItem(k, v);
       }
     }
@@ -1340,6 +1351,41 @@ function renderUserPushTab(user) {
 }
 
 // =========================================================================
+// SHARED CUSTOMERS MASTER SYNC (customers_master/shared — Admin writes, Reps read)
+// =========================================================================
+async function syncSharedCustomersMaster(customersArr) {
+  if (!db || !isAdminUser || !Array.isArray(customersArr)) return false;
+  try {
+    await setDoc(doc(db, "customers_master", "shared"), {
+      customers: customersArr,
+      updatedAt: serverTimestamp(),
+      updatedAtMs: Date.now()
+    }, { merge: true });
+    return true;
+  } catch (e) {
+    console.warn("[CloudSync] Shared customers sync failed:", e.message || e);
+    return false;
+  }
+}
+
+function listenForSharedCustomersMaster() {
+  if (!db) return;
+  onSnapshot(doc(db, "customers_master", "shared"), (snap) => {
+    if (!snap.exists()) return;
+    const data = snap.data();
+    if (data && Array.isArray(data.customers)) {
+      try {
+        localStorage.setItem("customers:master", JSON.stringify(data.customers));
+        window.__SAYYAD_CUSTOMERS__?.invalidateCache?.();
+        window.__SAYYAD_CUSTOMERS__?.refreshUI?.();
+      } catch (e) {}
+    }
+  }, (err) => {
+    console.warn("[CloudSync] Shared customers listener error:", err.message || err);
+  });
+}
+
+// =========================================================================
 // BOOTSTRAP (Anonymous Auth for Reps + Email/Password Auth for Admin)
 // =========================================================================
 function initCloudAdmin() {
@@ -1347,6 +1393,8 @@ function initCloudAdmin() {
     navigator.storage.persist().catch(() => {});
   }
   renderImpersonationBanner();
+  window.__SAYYAD_IS_ADMIN__ = () => !!isAdminUser;
+  window.__SAYYAD_SYNC_CUSTOMERS__ = syncSharedCustomersMaster;
 
   const logoTrigger = document.querySelector(".topbar-logo") || document.querySelector(".topbar-brand");
   if (logoTrigger) {
@@ -1383,6 +1431,8 @@ function initCloudAdmin() {
 
       myDeviceId = fbUser.uid;
       isAdminUser = !fbUser.isAnonymous;
+      window.__SAYYAD_CUSTOMERS__?.refreshUI?.();
+      listenForSharedCustomersMaster();
 
       if (!getImpersonatedId()) {
         setTimeout(() => {

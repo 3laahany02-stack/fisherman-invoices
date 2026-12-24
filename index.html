@@ -171,10 +171,8 @@
     overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:180px;display:inline-block;vertical-align:middle;
   }
   .topbar-nav-row{
-    display:flex;align-items:center;gap:6px;
-    overflow-x:auto;padding-bottom:2px;
-    -webkit-overflow-scrolling:touch;
-    scrollbar-width:none;
+    display:flex;align-items:center;flex-wrap:wrap;gap:6px;
+    padding-bottom:2px;
   }
   .topbar-nav-row::-webkit-scrollbar{display:none;}
   .nav-tab-btn{
@@ -789,6 +787,7 @@
   <div class="topbar-nav-row">
     <button class="icon-btn nav-tab-btn" id="navStockBtn">📦 المخزن</button>
     <button class="icon-btn nav-tab-btn" id="navLedgerBtn">📊 حركة صنف</button>
+    <button class="icon-btn nav-tab-btn" id="navCustomersBtn" style="font-weight:800;">📒 العملاء</button>
     <button class="icon-btn nav-tab-btn nav-tab-payments" id="navPaymentsBtn">💵 سدادات</button>
     <button class="icon-btn nav-tab-btn" id="navVfCashBtn">📱 فودافون كاش</button>
     <button class="icon-btn nav-tab-btn" id="navCashWalletBtn">💰 نقدي</button>
@@ -875,6 +874,14 @@
         <input type="text" id="invoiceCustomerSearchInput" class="stock-search-input" autocomplete="off" placeholder="🔍 بحث أو فلترة باسم العميل..." style="padding-left:36px;">
         <button type="button" id="invoiceCustomerClearBtn" title="مسح الفلتر" style="display:none;position:absolute;left:8px;top:50%;transform:translateY(-50%);background:var(--surface-subtle);border:1px solid var(--line);color:var(--ink-soft);width:24px;height:24px;border-radius:50%;cursor:pointer;font-size:12px;line-height:1;align-items:center;justify-content:center;">✕</button>
         <div class="area-dropdown" id="invoiceCustomerDropdown"></div>
+      </div>
+      <div class="stock-filters" id="invoiceQuickFilters" style="margin-top:8px;">
+        <button type="button" class="stock-filter-chip active" data-invchip="all">الكل</button>
+        <button type="button" class="stock-filter-chip" data-invchip="today">📅 اليوم</button>
+        <button type="button" class="stock-filter-chip" data-invchip="sale">🟢 بيع</button>
+        <button type="button" class="stock-filter-chip" data-invchip="return">🔴 مرتجع</button>
+        <button type="button" class="stock-filter-chip" data-invchip="credit">🕓 آجل</button>
+        <button type="button" class="stock-filter-chip" data-invchip="pending">⏳ معلّقة</button>
       </div>
       <div id="invoiceFilterSummary" style="display:none;margin-top:8px;padding:8px 12px;background:var(--brand-light);border:1px solid var(--line);border-radius:var(--radius-sm);font-size:12.5px;font-weight:700;color:var(--brand-ink);align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
         <span id="invoiceFilterSummaryText"></span>
@@ -1201,6 +1208,11 @@
 
   <div class="receipt-outer">
     <div id="receipt"></div>
+  </div>
+
+  <div id="waQuickBar" style="background:var(--surface);border:1.5px solid #22c55e;border-radius:12px;padding:10px 12px;margin-top:12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+    <input type="tel" id="waReceiptPhoneInput" dir="ltr" placeholder="01xxxxxxxxx" style="flex:1;min-width:140px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--input-bg);color:var(--ink);font-weight:700;text-align:left;">
+    <button type="button" class="btn btn-primary" id="copyImgOpenWaBtn" style="background:#16a34a;border-color:#16a34a;font-weight:800;padding:8px 14px;font-size:13px;">📲 نسخ الصورة وفتح واتساب</button>
   </div>
 
   <div class="action-row" style="margin-top:16px;">
@@ -1848,6 +1860,13 @@ async function listInvoices(){
 async function deleteInvoiceFromStorage(id){
   try{ await window.storage.delete('invoice:'+id, false); }catch(e){}
   try{ await removeFromSyncQueue(id); }catch(e){}
+  if(window.__SAYYAD_CASH__ && typeof window.__SAYYAD_CASH__.removeBySource === 'function'){
+    window.__SAYYAD_CASH__.removeBySource({ sourceInvoiceId: id });
+  }
+  if(window.__SAYYAD_VFCASH__ && typeof window.__SAYYAD_VFCASH__.removeBySource === 'function'){
+    window.__SAYYAD_VFCASH__.removeBySource({ sourceInvoiceId: id });
+  }
+  if(window.__SAYYAD_CUSTOMERS__) window.__SAYYAD_CUSTOMERS__.refreshUI();
   if(window.__SAYYAD_CLOUD_SYNC__) window.__SAYYAD_CLOUD_SYNC__();
   updatePendingSyncUI();
 }
@@ -1876,7 +1895,18 @@ async function listPayments(){
   }catch(e){ return []; }
 }
 async function deletePaymentFromStorage(id){
-  try{ await window.storage.delete('payment:'+id, false); return true; }catch(e){ return false; }
+  try{ await window.storage.delete('payment:'+id, false); }catch(e){ return false; }
+  try{ await removeFromSyncQueue(id); }catch(e){}
+  if(window.__SAYYAD_CASH__ && typeof window.__SAYYAD_CASH__.removeBySource === 'function'){
+    window.__SAYYAD_CASH__.removeBySource({ sourcePaymentId: id });
+  }
+  if(window.__SAYYAD_VFCASH__ && typeof window.__SAYYAD_VFCASH__.removeBySource === 'function'){
+    window.__SAYYAD_VFCASH__.removeBySource({ sourcePaymentId: id });
+  }
+  if(window.__SAYYAD_CUSTOMERS__) window.__SAYYAD_CUSTOMERS__.refreshUI();
+  if(window.__SAYYAD_CLOUD_SYNC__) window.__SAYYAD_CLOUD_SYNC__();
+  updatePendingSyncUI();
+  return true;
 }
 
 /* ================= GOOGLE SHEET SYNC (إلزامي — طابور قبل الإرسال + تأكيد رد حقيقي + إعادة تلقائية) ================= */
@@ -2316,9 +2346,13 @@ function renderPartyCard(){
   } else {
     title.textContent = "بيانات الفاتورة";
     state.store = myInv;
-    const currentCusts = getCustomersForStore(myInv);
+    const currentCusts = Array.from(new Set([
+      ...getCustomersForStore(myInv),
+      ...(window.__SAYYAD_CUSTOMERS__ ? window.__SAYYAD_CUSTOMERS__.getAllNames() : [])
+    ])).sort((a,b) => a.localeCompare(b, 'ar'));
     const areaOptionsHtml = AREAS.map(a=>`<div class="area-option" data-value="${a}">${a}</div>`).join("");
     const partyOptionsHtml = currentCusts.map(c=>`<div class="area-option" data-value="${c}">${c}</div>`).join("");
+    const initialPhone = state.partyPhone || getCustomerPhone(state.party) || "";
     card.innerHTML = `
       <div class="two-col">
         <div class="field area-field">
@@ -2332,6 +2366,15 @@ function renderPartyCard(){
           <div class="area-dropdown" id="areaDropdown">${areaOptionsHtml}</div>
         </div>
       </div>
+      <div id="partyPrevBalanceBar" style="display:none;margin-top:8px;padding:7px 11px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:12.5px;font-weight:800;"></div>
+      <div class="field" style="margin-top:10px;">
+        <label style="font-weight:700;">📱 رقم واتساب العميل (لنسخ الصورة وفتح الشات تلقائياً)</label>
+        <input id="partyPhoneInput" type="tel" dir="ltr" value="${initialPhone}" placeholder="01xxxxxxxxx" style="text-align:left;font-weight:700;">
+        <label style="display:flex;align-items:center;gap:6px;margin-top:6px;font-size:12px;font-weight:700;color:var(--brand-ink);cursor:pointer;">
+          <input type="checkbox" id="autoWaAfterSaveChk" ${state.autoWaAfterSave === false ? "" : "checked"} style="width:16px;height:16px;accent-color:#16a34a;">
+          <span>📲 فتح واتساب العميل ونسخ صورة الفاتورة في الحافظة تلقائياً فور الحفظ</span>
+        </label>
+      </div>
       <div style="display:flex;align-items:center;justify-content:space-between;background:var(--surface-subtle);border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin-top:10px;">
         <span style="font-size:12.5px;font-weight:700;color:var(--brand-ink);display:flex;align-items:center;gap:6px;">
           <span>🏬 مخزنك الحالي:</span>
@@ -2341,6 +2384,42 @@ function renderPartyCard(){
       </div>
       <div class="field" style="margin-top:10px;"><label>ملاحظات (اختياري)</label><input id="noteInput" value="${state.note||""}"></div>
     `;
+    async function refreshPartyPrevBalance(custName){
+      const bar = document.getElementById('partyPrevBalanceBar');
+      if(!bar) return;
+      const clean = (custName || "").trim();
+      if(!clean || !window.__SAYYAD_CUSTOMERS__?.getCustomerBalance){
+        bar.style.display = 'none';
+        return;
+      }
+      const bal = await window.__SAYYAD_CUSTOMERS__.getCustomerBalance(clean);
+      if(bal > 0){
+        bar.style.background = '#fef2f2';
+        bar.style.borderColor = '#fecaca';
+        bar.style.color = '#991b1b';
+        bar.textContent = `📒 رصيد العميل السابق (مديونية حالية): ${fmt(bal)} ج.م`;
+        bar.style.display = 'block';
+      } else if(bal < 0){
+        bar.style.background = '#eff6ff';
+        bar.style.borderColor = '#bfdbfe';
+        bar.style.color = '#1e40af';
+        bar.textContent = `📒 رصيد العميل السابق (له): ${fmt(Math.abs(bal))} ج.م`;
+        bar.style.display = 'block';
+      } else {
+        bar.style.background = '#ecfdf5';
+        bar.style.borderColor = '#a7f3d0';
+        bar.style.color = '#065f46';
+        bar.textContent = `📒 رصيد العميل السابق: 0 ج.م (حساب متزن ✓)`;
+        bar.style.display = 'block';
+      }
+    }
+    let partyBalDebounce = null;
+    function scheduleRefreshPartyPrevBalance(custName){
+      clearTimeout(partyBalDebounce);
+      partyBalDebounce = setTimeout(() => refreshPartyPrevBalance(custName), 250);
+    }
+    if(state.party) refreshPartyPrevBalance(state.party);
+
     function setupAutocomplete(inputEl, dropdownEl, onChange){
       function filterOptions(){
         const q = (inputEl.value||"").trim();
@@ -2383,9 +2462,41 @@ function renderPartyCard(){
           if(aInp) aInp.value = detected;
         }
       }
+      const knownPhone = getCustomerPhone(v);
+      state.partyPhone = knownPhone || '';
+      const pInp = document.getElementById('partyPhoneInput');
+      if(pInp) pInp.value = state.partyPhone;
+      scheduleRefreshPartyPrevBalance(v);
       updateSaveEnabled();
       saveDraft();
     });
+    const phoneInp = document.getElementById('partyPhoneInput');
+    if(phoneInp){
+      phoneInp.addEventListener('input', e=>{
+        state.partyPhone = e.target.value;
+        saveDraft();
+      });
+      const persistTypedPhone = () => {
+        const cleanParty = String(state.party || '').trim();
+        const cleanPhone = String(phoneInp.value || '').trim();
+        if(!cleanParty || !cleanPhone) return;
+        if(normalizeWhatsAppPhone(cleanPhone).length < 10) return;
+        const prevPhone = getCustomerPhone(cleanParty);
+        if(prevPhone !== cleanPhone){
+          saveCustomerPhone(cleanParty, cleanPhone);
+          showToast(`📱 تم حفظ رقم ${cleanParty} تلقائياً ✅`);
+        }
+      };
+      phoneInp.addEventListener('change', persistTypedPhone);
+      phoneInp.addEventListener('blur', persistTypedPhone);
+    }
+    const autoWaChk = document.getElementById('autoWaAfterSaveChk');
+    if(autoWaChk){
+      autoWaChk.addEventListener('change', e=>{
+        state.autoWaAfterSave = !!e.target.checked;
+        saveDraft();
+      });
+    }
     setupAutocomplete(document.getElementById('areaInput'), document.getElementById('areaDropdown'), v=>{ state.area = v; updateSaveEnabled(); saveDraft(); });
     const invStoreSel = document.getElementById('invoiceStoreSelect');
     if(invStoreSel){
@@ -2813,6 +2924,20 @@ document.getElementById('saveBtn').addEventListener('click', async ()=>{
         return {name, unit: it.unit, qty: it.qty, price: it.price, total: lineTotal(it)};
       });
     const computedTotal = Math.round((savedItems.reduce((s, it) => s + (Number(it.total) || 0), 0) + Number.EPSILON) * 100) / 100;
+    let prevBalance = undefined;
+    let newBalance = undefined;
+    if((state.type === 'sale' || state.type === 'return') && state.party && window.__SAYYAD_CUSTOMERS__?.getCustomerBalance){
+      prevBalance = await window.__SAYYAD_CUSTOMERS__.getCustomerBalance(state.party);
+      if(state.type === 'sale'){
+        newBalance = Math.round((prevBalance + (Number(state.pay.credit) || 0)) * 100) / 100;
+      } else {
+        // Return reduces customer debt ONLY by the credit portion (cash/vodafone refunded is paid out directly)
+        newBalance = Math.round((prevBalance - (Number(state.pay.credit) || 0)) * 100) / 100;
+      }
+    }
+    const partyPhoneVal = (state.partyPhone || getCustomerPhone(state.party) || "").trim();
+    if(state.party && partyPhoneVal) saveCustomerPhone(state.party, partyPhoneVal);
+    const shouldAutoWa = state.autoWaAfterSave !== false;
     const now = new Date();
     const invoice = {
       id: Date.now().toString(36) + Math.random().toString(36).slice(2,7),
@@ -2822,12 +2947,15 @@ document.getElementById('saveBtn').addEventListener('click', async ()=>{
       deviceName: deviceName || "عام",
       store: state.store || savedUserInventory || "مخزون رئيسي",
       party: state.party,
+      partyPhone: partyPhoneVal,
       area: state.area,
       fromStore: state.fromStore,
       toStore: state.toStore,
       note: state.note,
       items: savedItems,
       total: computedTotal,
+      prevBalance,
+      newBalance,
       pay: {...state.pay},
       date: now.toLocaleDateString('ar-EG'),
       dateIso: now.toISOString().slice(0, 10),
@@ -2839,11 +2967,55 @@ document.getElementById('saveBtn').addEventListener('click', async ()=>{
       return;
     }
     try { await adjustStockForInvoice(invoice, false); } catch(e){ console.error(e); }
+
+    // ترحيل تلقائي لمبالغ النقدي وفودافون كاش داخل فاتورة البيع (استلام +) والمرتجع (رد/تسليم -)
+    if(invoice.type === 'sale'){
+      if(Number(invoice.pay?.cash) > 0 && window.__SAYYAD_CASH__?.recordAutoReceive){
+        window.__SAYYAD_CASH__.recordAutoReceive({
+          amount: Number(invoice.pay.cash),
+          customer: invoice.party,
+          note: `فاتورة بيع ${invoice.number} - ${invoice.party}`,
+          sourceInvoiceId: invoice.id
+        });
+      }
+      if(Number(invoice.pay?.vodafone) > 0 && window.__SAYYAD_VFCASH__?.recordAutoReceive){
+        window.__SAYYAD_VFCASH__.recordAutoReceive({
+          amount: Number(invoice.pay.vodafone),
+          customer: invoice.party,
+          note: `فاتورة بيع ${invoice.number} - ${invoice.party}`,
+          sourceInvoiceId: invoice.id
+        });
+      }
+    } else if(invoice.type === 'return'){
+      if(Number(invoice.pay?.cash) > 0 && window.__SAYYAD_CASH__?.recordAutoSend){
+        window.__SAYYAD_CASH__.recordAutoSend({
+          amount: Number(invoice.pay.cash),
+          customer: invoice.party,
+          note: `رد نقدي مرتجع ${invoice.number} - ${invoice.party}`,
+          sourceInvoiceId: invoice.id
+        });
+      }
+      if(Number(invoice.pay?.vodafone) > 0 && window.__SAYYAD_VFCASH__?.recordAutoSend){
+        window.__SAYYAD_VFCASH__.recordAutoSend({
+          amount: Number(invoice.pay.vodafone),
+          customer: invoice.party,
+          note: `رد فودافون مرتجع ${invoice.number} - ${invoice.party}`,
+          sourceInvoiceId: invoice.id
+        });
+      }
+    }
+    if(window.__SAYYAD_CUSTOMERS__) window.__SAYYAD_CUSTOMERS__.refreshUI();
+
     showToast('تم حفظ الفاتورة بنجاح ✅');
 
     // عرض الفاتورة فوراً للمستخدم
     openReceipt(invoice);
     resetForm();
+
+    // فتح واتساب العميل ونسخ صورة الفاتورة في الحافظة تلقائياً فور الحفظ
+    if(shouldAutoWa && invoice.type !== 'transfer' && normalizeWhatsAppPhone(invoice.partyPhone).length >= 10){
+      copyReceiptImageAndOpenWhatsApp(invoice, invoice.partyPhone, document.getElementById('copyImgOpenWaBtn'));
+    }
 
     // الترحيل في الخلفية عشان ميعطلش الواجهة
     syncInvoiceToSheet(invoice).then(sync => {
@@ -2878,6 +3050,8 @@ function showScreen(name){
   if(vfCashEl) vfCashEl.classList.toggle('hidden', name!=='vfcash');
   const cashWalletEl = document.getElementById('screenCashWallet');
   if(cashWalletEl) cashWalletEl.classList.toggle('hidden', name!=='cashwallet');
+  const customersEl = document.getElementById('screenCustomers');
+  if(customersEl) customersEl.classList.toggle('hidden', name!=='customers');
   window.scrollTo({top: 0, behavior: 'instant'});
 }
 document.getElementById('navListBtn').addEventListener('click', async ()=>{
@@ -2985,9 +3159,15 @@ function renderInvoiceCustomerDropdown(filterText = ""){
   });
 }
 
+let invoiceQuickChipFilter = "all";
+
 function clearInvoiceCustomerFilter(){
   invoiceFilterQuery = "";
   invoiceFilterExactCustomer = "";
+  invoiceQuickChipFilter = "all";
+  document.querySelectorAll('#invoiceQuickFilters .stock-filter-chip').forEach(c => {
+    c.classList.toggle('active', c.dataset.invchip === 'all');
+  });
   const inp = document.getElementById('invoiceCustomerSearchInput');
   if(inp) inp.value = "";
   const dropdown = document.getElementById('invoiceCustomerDropdown');
@@ -2995,15 +3175,32 @@ function clearInvoiceCustomerFilter(){
   renderFilteredInvoices();
 }
 
+(function initInvoiceQuickFilterChips(){
+  const wrap = document.getElementById('invoiceQuickFilters');
+  if(!wrap) return;
+  wrap.querySelectorAll('.stock-filter-chip[data-invchip]').forEach(chip => {
+    chip.addEventListener('click', () => {
+      wrap.querySelectorAll('.stock-filter-chip').forEach(c => c.classList.remove('active'));
+      chip.classList.add('active');
+      invoiceQuickChipFilter = chip.dataset.invchip || 'all';
+      renderFilteredInvoices();
+    });
+  });
+})();
+
 function renderFilteredInvoices(){
   const wrap = document.getElementById('invoiceListWrap');
   const clearBtn = document.getElementById('invoiceCustomerClearBtn');
   const summaryBar = document.getElementById('invoiceFilterSummary');
   const summaryText = document.getElementById('invoiceFilterSummaryText');
+  const stmtBtn = document.getElementById('openCustomerStatementBtn');
   const invoices = cachedInvoicesList;
 
-  const hasFilter = !!(invoiceFilterExactCustomer || invoiceFilterQuery.trim());
-  if(clearBtn) clearBtn.style.display = hasFilter ? 'flex' : 'none';
+  const hasCustomerFilter = !!(invoiceFilterExactCustomer || invoiceFilterQuery.trim());
+  const hasChipFilter = invoiceQuickChipFilter !== 'all';
+  const hasFilter = hasCustomerFilter || hasChipFilter;
+  if(clearBtn) clearBtn.style.display = hasCustomerFilter ? 'flex' : 'none';
+  if(stmtBtn) stmtBtn.style.display = hasCustomerFilter ? '' : 'none';
 
   if(invoices.length === 0){
     if(summaryBar) summaryBar.style.display = 'none';
@@ -3014,17 +3211,34 @@ function renderFilteredInvoices(){
   let visible = invoices;
   if(invoiceFilterExactCustomer){
     const target = normAr(invoiceFilterExactCustomer);
-    visible = invoices.filter(inv => inv.type !== 'transfer' && normAr(inv.party || "") === target);
+    visible = visible.filter(inv => inv.type !== 'transfer' && normAr(inv.party || "") === target);
   } else if(invoiceFilterQuery.trim()){
     const nq = normAr(invoiceFilterQuery);
-    visible = invoices.filter(inv => inv.type !== 'transfer' && normAr(inv.party || "").includes(nq));
+    visible = visible.filter(inv => inv.type !== 'transfer' && normAr(inv.party || "").includes(nq));
+  }
+
+  if(invoiceQuickChipFilter === 'today'){
+    const todayIso = new Date().toISOString().slice(0, 10);
+    visible = visible.filter(inv => getRecordIsoDate(inv) === todayIso);
+  } else if(invoiceQuickChipFilter === 'sale'){
+    visible = visible.filter(inv => inv.type === 'sale');
+  } else if(invoiceQuickChipFilter === 'return'){
+    visible = visible.filter(inv => inv.type === 'return');
+  } else if(invoiceQuickChipFilter === 'credit'){
+    visible = visible.filter(inv => inv.type !== 'transfer' && (Number(inv.pay?.credit) || 0) > 0);
+  } else if(invoiceQuickChipFilter === 'pending'){
+    visible = visible.filter(inv => inv.syncedToSheet === false);
   }
 
   if(summaryBar && summaryText){
     if(hasFilter){
       const totalSum = visible.reduce((sum, inv) => sum + (Number(inv.total) || 0), 0);
-      const label = invoiceFilterExactCustomer ? `فواتير العميل "${invoiceFilterExactCustomer}"` : `نتائج البحث "${invoiceFilterQuery.trim()}"`;
-      summaryText.textContent = `${label} — العدد: ${visible.length} | الإجمالي: ${fmt(totalSum)}`;
+      const chipNames = { today: 'اليوم', sale: 'بيع', return: 'مرتجع', credit: 'آجل', pending: 'معلّقة' };
+      const parts = [];
+      if(invoiceFilterExactCustomer) parts.push(`العميل "${invoiceFilterExactCustomer}"`);
+      else if(invoiceFilterQuery.trim()) parts.push(`بحث "${invoiceFilterQuery.trim()}"`);
+      if(hasChipFilter) parts.push(`فلتر: ${chipNames[invoiceQuickChipFilter] || invoiceQuickChipFilter}`);
+      summaryText.textContent = `${parts.join(' · ')} — العدد: ${visible.length} | الإجمالي: ${fmt(totalSum)}`;
       summaryBar.style.display = 'flex';
     } else {
       summaryBar.style.display = 'none';
@@ -3032,7 +3246,7 @@ function renderFilteredInvoices(){
   }
 
   if(visible.length === 0){
-    wrap.innerHTML = `<div class="empty-state">مفيش فواتير مطابقة للعميل "${escInvHtml(invoiceFilterExactCustomer || invoiceFilterQuery.trim())}"</div>`;
+    wrap.innerHTML = `<div class="empty-state">مفيش فواتير مطابقة للفلتر المختار</div>`;
     return;
   }
 
@@ -3308,6 +3522,101 @@ document.getElementById('exportAllBtn').addEventListener('click', async ()=>{
   });
 })();
 
+/* ================= WHATSAPP PHONE & AUTO-COPY RECEIPT HELPERS ================= */
+function normalizeWhatsAppPhone(raw){
+  let digits = String(raw || '').replace(/[^\d]/g, '');
+  if(!digits) return '';
+  if(digits.startsWith('00')) digits = digits.slice(2);
+  if(digits.startsWith('01') && digits.length === 11) digits = '2' + digits; // مصر +20
+  return digits;
+}
+function getCustomerPhone(name){
+  if(!name) return '';
+  if(window.__SAYYAD_CUSTOMERS__?.getCustomerPhone){
+    const fromLedger = window.__SAYYAD_CUSTOMERS__.getCustomerPhone(name);
+    if(fromLedger) return fromLedger;
+  }
+  try{
+    const map = JSON.parse(localStorage.getItem('customer_phones') || '{}');
+    return map[normAr(name)] || '';
+  }catch(e){ return ''; }
+}
+function saveCustomerPhone(name, phone){
+  if(!name || !phone) return;
+  try{
+    const map = JSON.parse(localStorage.getItem('customer_phones') || '{}');
+    map[normAr(name)] = String(phone).trim();
+    localStorage.setItem('customer_phones', JSON.stringify(map));
+  }catch(e){}
+  if(window.__SAYYAD_CUSTOMERS__?.saveCustomerPhone){
+    window.__SAYYAD_CUSTOMERS__.saveCustomerPhone(name, phone);
+  }
+}
+async function copyReceiptImageAndOpenWhatsApp(invoice, rawPhone, btnEl){
+  const intl = normalizeWhatsAppPhone(rawPhone);
+  if(!intl || intl.length < 10){
+    showToast('⚠️ يرجى إدخال رقم واتساب صحيح للعميل (مثال: 01112456037)');
+    const phoneInput = document.getElementById('waReceiptPhoneInput');
+    if(phoneInput) phoneInput.focus();
+    return;
+  }
+  if(invoice && invoice.party) saveCustomerPhone(invoice.party, rawPhone);
+  const target = document.getElementById('receipt');
+  if(!target) return;
+  const origHtml = btnEl ? btnEl.innerHTML : "";
+  if(btnEl){
+    btnEl.disabled = true;
+    btnEl.textContent = '⏳ جارِ نسخ الصورة وفتح واتساب...';
+  }
+  try{
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const canvas = await html2canvas(target, {backgroundColor:'#ffffff', scale:2, useCORS:true});
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+    if(!blob) throw new Error('blob_failed');
+    let copied = false;
+    if(navigator.clipboard && typeof window.ClipboardItem === 'function'){
+      try{
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        copied = true;
+      }catch(clipErr){
+        console.warn('Clipboard image copy failed:', clipErr);
+      }
+    }
+    if(copied){
+      showToast('🖼️ تم نسخ الصورة في الحافظة! اعمل لصق داخل الشات واضغط إرسال');
+    } else {
+      const file = new File([blob], `فاتورة-${(invoice && invoice.number) || Date.now()}.png`, { type: 'image/png' });
+      if(navigator.canShare && navigator.canShare({ files: [file] })){
+        try{
+          await navigator.share({ files: [file], title: 'فاتورة الصياد' });
+          return;
+        }catch(shareErr){}
+      }
+      const dlUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = dlUrl;
+      a.download = `فاتورة-${(invoice && invoice.number) || Date.now()}.png`;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(()=>{ if(a.parentNode) document.body.removeChild(a); URL.revokeObjectURL(dlUrl); }, 30000);
+      showToast('📥 تم حفظ الصورة — أرفقها داخل شات واتساب');
+    }
+    const waUrl = `https://wa.me/${intl}`;
+    const opened = window.open(waUrl, '_blank', 'noopener,noreferrer');
+    if(!opened){
+      showToast('📲 اضغط على زرار "نسخ الصورة وفتح واتساب" بالأسفل لفتح الشات');
+    }
+  }catch(e){
+    console.error(e);
+    showToast('حصلت مشكلة في تجهيز صورة الفاتورة');
+  }finally{
+    if(btnEl){
+      btnEl.disabled = false;
+      btnEl.innerHTML = origHtml;
+    }
+  }
+}
+
 /* ================= RECEIPT VIEW ================= */
 function openReceipt(invoice){
   currentReceiptInvoiceId = invoice.id;
@@ -3346,6 +3655,20 @@ function openReceipt(invoice){
     if(Number(invoice.pay.credit)>0) payRows.push(`<div class="row"><span>آجل</span><span>${fmt(invoice.pay.credit)}</span></div>`);
   }
 
+  const hasBalInfo = !isTransfer && invoice.prevBalance !== undefined && invoice.newBalance !== undefined;
+  const balanceBoxHtml = hasBalInfo ? `
+    <div style="margin-top:10px;padding:8px 10px;border-radius:8px;background:#f8fafc;border:1.5px dashed #94a3b8;font-size:12.5px;">
+      <div style="display:flex;justify-content:space-between;margin-bottom:4px;color:#475569;font-weight:700;">
+        <span>الرصيد السابق (قبل الفاتورة)</span>
+        <span>${fmt(invoice.prevBalance)} ج</span>
+      </div>
+      <div style="display:flex;justify-content:space-between;color:${invoice.newBalance > 0 ? '#b91c1c' : '#15803d'};font-weight:900;font-size:13.5px;border-top:1px solid #e2e8f0;padding-top:4px;">
+        <span>إجمالي الرصيد الحالي بعد الفاتورة</span>
+        <span>${fmt(invoice.newBalance)} ج</span>
+      </div>
+    </div>
+  ` : "";
+
   document.getElementById('receipt').innerHTML = `
     <img class="r-logo" src="${SHOP_LOGO}" alt="الصياد">
     <div class="r-shop">${escInvHtml(invoice.shopName)}</div>
@@ -3361,10 +3684,31 @@ function openReceipt(invoice){
     <div class="r-totals">
       ${payRows.join("")}
       <div class="row grand"><span>الإجمالي الكلي</span><span>${fmt(invoice.total)}</span></div>
+      ${balanceBoxHtml}
     </div>`}
     ${invoice.note ? `<div class="r-footer">${escInvHtml(invoice.note)}</div>` : ""}
     <div class="r-footer">شكراً لتعاملكم معنا</div>
   `;
+
+  const waBar = document.getElementById('waQuickBar');
+  const waInp = document.getElementById('waReceiptPhoneInput');
+  const waBtn = document.getElementById('copyImgOpenWaBtn');
+  if(waBar){
+    waBar.style.display = isTransfer ? 'none' : 'flex';
+    const knownPhone = invoice.partyPhone || getCustomerPhone(invoice.party) || '';
+    if(waInp) waInp.value = knownPhone;
+    if(waBtn){
+      waBtn.onclick = () => {
+        const typedPhone = (waInp ? waInp.value : knownPhone).trim();
+        if(invoice.party && typedPhone && normalizeWhatsAppPhone(typedPhone).length >= 10){
+          if(getCustomerPhone(invoice.party) !== typedPhone){
+            saveCustomerPhone(invoice.party, typedPhone);
+          }
+        }
+        copyReceiptImageAndOpenWhatsApp(invoice, typedPhone, waBtn);
+      };
+    }
+  }
   showScreen('receipt');
 }
 
@@ -5384,6 +5728,22 @@ if(savePayBtn){
 
     const ok = await savePaymentToStorage(payRecord);
     if(ok){
+      if(currentPaymentMethod === 'cash' && window.__SAYYAD_CASH__?.recordAutoReceive){
+        window.__SAYYAD_CASH__.recordAutoReceive({
+          amount,
+          customer,
+          note: `سداد آجل - ${customer}${note ? ' (' + note + ')' : ''}`,
+          sourcePaymentId: payRecord.id
+        });
+      } else if(currentPaymentMethod === 'vodafone' && window.__SAYYAD_VFCASH__?.recordAutoReceive){
+        window.__SAYYAD_VFCASH__.recordAutoReceive({
+          amount,
+          customer,
+          note: `سداد آجل - ${customer}${note ? ' (' + note + ')' : ''}`,
+          sourcePaymentId: payRecord.id
+        });
+      }
+      if(window.__SAYYAD_CUSTOMERS__) window.__SAYYAD_CUSTOMERS__.refreshUI();
       showToast(`تم تسجيل سداد ${fmt(amount)} ج للعميل ${customer} ✅ وجاري الترحيل...`);
     } else {
       showToast('تم حفظ السداد مؤقتاً');
@@ -5852,7 +6212,6 @@ if('serviceWorker' in navigator){
     const todayAr = new Date().toLocaleDateString('ar-EG');
     const timeAr = new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
 
-    // Choose balanced multi-column layout for exported image so it's wide & crisp (never a long skinny strip)
     let colCount = 1;
     let exportWidth = 760;
     if(exportMode){
@@ -6035,6 +6394,71 @@ if('serviceWorker' in navigator){
 })();
 </script>
 
+<!-- ============ SCREEN: CUSTOMERS & DEBTS (العملاء والمديونيات) ============ -->
+<div id="screenCustomers" class="wrap hidden">
+  <section>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
+      <h2 class="section-title" style="margin:0;">📒 العملاء والمديونيات</h2>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <input type="file" id="clExcelFileInput" accept=".xlsx,.xls,.csv" style="display:none;">
+        <button type="button" class="icon-btn" id="clImportExcelBtn" style="background:var(--brand);color:#fff;border-color:var(--brand);font-weight:700;">📥 رفع العملاء إكسيل</button>
+        <button type="button" class="icon-btn" id="clExportExcelBtn">📊 تصدير المديونيات</button>
+        <button type="button" class="icon-btn" id="clTemplateExcelBtn" title="تنزيل نموذج إكسيل لملء العملاء والمديونيات">📄 نموذج إكسيل</button>
+        <button type="button" class="icon-btn" id="backFromCustomersBtn">↩️ رجوع</button>
+      </div>
+    </div>
+
+    <div class="cl-hero">
+      <div style="font-size:12px;opacity:0.9;font-weight:700;">إجمالي مديونيات العملاء الحالية</div>
+      <div id="clTotalDebtVal" style="font-size:28px;font-weight:900;margin-top:2px;">0 ج.م</div>
+      <div class="cl-hero-grid">
+        <div class="cl-mini">👥 عملاء عليهم مديونية<strong id="clIndebtedCountVal">0 / 0</strong></div>
+        <div class="cl-mini">🛒 إجمالي المبيعات<strong id="clTotalSalesVal">0</strong></div>
+        <div class="cl-mini">✅ إجمالي السداد والمرتجع<strong id="clTotalCollectedVal">0</strong></div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:12px;">
+      <div style="font-size:13.5px;font-weight:800;margin-bottom:8px;color:var(--ink);">➕ إضافة عميل جديد أو تعديل رصيد افتتاحي</div>
+      <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:8px;">
+        <input type="text" id="clNewName" placeholder="اسم العميل *" style="width:100%;min-width:0;box-sizing:border-box;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--input-bg);color:var(--ink);font-family:inherit;font-size:13px;">
+        <input type="number" step="any" id="clNewDebt" placeholder="المديونية الافتتاحية (0)" style="width:100%;min-width:0;box-sizing:border-box;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--input-bg);color:var(--ink);font-family:inherit;font-size:13px;">
+        <input type="text" id="clNewArea" placeholder="المنطقة (اختياري)" style="width:100%;min-width:0;box-sizing:border-box;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--input-bg);color:var(--ink);font-family:inherit;font-size:13px;">
+        <input type="text" id="clNewCode" placeholder="الكود (اختياري)" style="width:100%;min-width:0;box-sizing:border-box;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--input-bg);color:var(--ink);font-family:inherit;font-size:13px;">
+      </div>
+      <button type="button" class="btn btn-primary" id="clAddCustomerBtn" style="width:100%;padding:9px;font-size:13.5px;">💾 حفظ العميل</button>
+    </div>
+
+    <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px;">
+      <input type="text" id="clSearchInput" class="stock-search-input" placeholder="🔍 بحث باسم العميل أو المنطقة أو الكود...">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button type="button" class="cl-chip active" data-clfilter="all">الكل</button>
+        <button type="button" class="cl-chip" data-clfilter="debt">🔴 عليهم مديونية</button>
+        <button type="button" class="cl-chip" data-clfilter="clear">🟢 متزن / بدون مديونية</button>
+      </div>
+    </div>
+
+    <div id="clCustomersList"></div>
+  </section>
+</div>
+
+<!-- ============ MODAL: CUSTOMER FULL LEDGER STATEMENT ============ -->
+<div id="clStatementModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.75);z-index:99993;backdrop-filter:blur(4px);align-items:flex-start;justify-content:center;padding:14px;overflow-y:auto;">
+  <div style="width:100%;max-width:600px;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:14px;box-shadow:0 20px 50px rgba(0,0,0,0.38);margin:10px auto;">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:10px;flex-wrap:wrap;">
+      <strong style="font-size:15px;color:var(--ink);">📒 كشف حساب العميل</strong>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button type="button" class="icon-btn" id="clEditOpeningBtn" style="font-size:12px;">✏️ تعديل الافتتاحي</button>
+        <button type="button" class="icon-btn" id="clExportSingleExcelBtn" style="font-size:12px;">📊 إكسيل</button>
+        <button type="button" class="btn btn-primary" id="clShareStatementImgBtn" style="padding:6px 11px;font-size:12px;">📤 صورة</button>
+        <button type="button" class="icon-btn" id="clCloseStatementBtn" style="font-size:12px;">✖️</button>
+      </div>
+    </div>
+    <div id="clStatementCapture" style="background:#ffffff;color:#111827;border-radius:12px;padding:16px;border:1px solid #e5e7eb;direction:rtl;"></div>
+  </div>
+</div>
+
+<script src="customers-ledger.js"></script>
 <script src="vodafone-cash.js"></script>
 <script src="cash-wallet.js"></script>
 <script type="module" src="cloud-admin.js"></script>
