@@ -865,7 +865,6 @@
         <button type="button" class="icon-btn" id="openDailyReportBtn" style="font-weight:700;" title="تقرير المبيعات والتحصيل اليومي">📅 تقرير اليوم</button>
         <button type="button" class="icon-btn" id="exportExcelInvoicesBtn" style="background:var(--brand);color:#fff;border-color:var(--brand);font-weight:700;" title="تصدير كل الفواتير إلى ملف إكسيل منسّق (3 شيتات)">📊 تصدير إكسيل</button>
         <button class="icon-btn" id="exportAllBtn">📥 تصدير الكل</button>
-        <button type="button" class="icon-btn" id="clearAllInvoicesBtn" style="color:var(--danger);border-color:var(--danger-border);background:var(--danger-subtle);" title="حذف وتصفير جميع الفواتير وعكس حركات المخزون">🗑️ تصفير الفواتير</button>
         <button class="icon-btn" id="backToNewBtn">فاتورة جديدة +</button>
       </div>
     </div>
@@ -1858,6 +1857,14 @@ async function listInvoices(){
   }catch(e){ return []; }
 }
 async function deleteInvoiceFromStorage(id){
+  let deletedDevName = '';
+  try{
+    const existing = await window.storage.get('invoice:'+id, false);
+    if(existing && existing.value){
+      const parsed = JSON.parse(existing.value);
+      deletedDevName = parsed.deviceName || '';
+    }
+  }catch(e){}
   try{ await window.storage.delete('invoice:'+id, false); }catch(e){}
   try{ await removeFromSyncQueue(id); }catch(e){}
   if(window.__SAYYAD_CASH__ && typeof window.__SAYYAD_CASH__.removeBySource === 'function'){
@@ -1869,6 +1876,15 @@ async function deleteInvoiceFromStorage(id){
   if(window.__SAYYAD_CUSTOMERS__) window.__SAYYAD_CUSTOMERS__.refreshUI();
   if(window.__SAYYAD_CLOUD_SYNC__) window.__SAYYAD_CLOUD_SYNC__();
   updatePendingSyncUI();
+  // Also request deletion from Google Sheet by invoice ID (non-blocking)
+  if(SHEET_SYNC_URL && id){
+    fetch(SHEET_SYNC_URL, {
+      method: 'POST',
+      redirect: 'follow',
+      headers: {'Content-Type':'text/plain;charset=utf-8'},
+      body: JSON.stringify({ action: 'delete', id: String(id), deviceName: deletedDevName || savedDeviceName || '' })
+    }).catch(() => {});
+  }
 }
 
 /* ================= PAYMENTS STORAGE HELPERS ================= */

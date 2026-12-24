@@ -1375,7 +1375,49 @@ function listenForSharedCustomersMaster() {
     const data = snap.data();
     if (data && Array.isArray(data.customers)) {
       try {
-        localStorage.setItem("customers:master", JSON.stringify(data.customers));
+        const b = getBridge();
+        const normKey = (n) => (b && typeof b.normAr === "function")
+          ? b.normAr(n)
+          : String(n || "").replace(/\s+/g, " ").trim().toLowerCase();
+
+        // Smart merge: Admin's openingDebt/code/area/phone always win,
+        // while rep's locally auto-saved phones are preserved when Admin's phone is empty.
+        let localList = [];
+        try {
+          const parsed = JSON.parse(localStorage.getItem("customers:master") || "[]");
+          if (Array.isArray(parsed)) localList = parsed;
+        } catch (_) {}
+        let phoneMap = {};
+        try {
+          phoneMap = JSON.parse(localStorage.getItem("customer_phones") || "{}") || {};
+        } catch (_) {}
+
+        const localByKey = new Map();
+        for (const lc of localList) {
+          if (lc && lc.name) localByKey.set(normKey(lc.name), lc);
+        }
+
+        const merged = [];
+        const seenKeys = new Set();
+        for (const cc of data.customers) {
+          if (!cc || !cc.name) continue;
+          const k = normKey(cc.name);
+          seenKeys.add(k);
+          const localMatch = localByKey.get(k);
+          const cloudPhone = String(cc.phone || "").trim();
+          const preservedPhone = cloudPhone || String(localMatch?.phone || phoneMap[k] || "").trim();
+          merged.push({ ...cc, phone: preservedPhone });
+        }
+        // Keep local-only rep customers (with phone/area) not yet in Admin's master list
+        for (const lc of localList) {
+          if (!lc || !lc.name) continue;
+          const k = normKey(lc.name);
+          if (!seenKeys.has(k) && (String(lc.phone || "").trim() || String(lc.area || "").trim())) {
+            merged.push({ ...lc, openingDebt: 0 });
+          }
+        }
+
+        localStorage.setItem("customers:master", JSON.stringify(merged));
         window.__SAYYAD_CUSTOMERS__?.invalidateCache?.();
         window.__SAYYAD_CUSTOMERS__?.refreshUI?.();
       } catch (e) {}

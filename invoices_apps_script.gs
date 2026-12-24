@@ -26,6 +26,32 @@ function doPost(e) {
 
     const id = String(data.id || "").trim();
 
+    // حذف صفوف فاتورة محذوفة من الموبايل بناءً على معرّف الفاتورة (العمود 20)
+    if (data.action === "delete" && id) {
+      let deletedRows = 0;
+      const ss = SpreadsheetApp.getActiveSpreadsheet();
+      const targetSheets = [];
+      const exactSheet = ss.getSheetByName(tabName);
+      if (exactSheet) targetSheets.push(exactSheet);
+      else targetSheets.push.apply(targetSheets, ss.getSheets());
+
+      for (let s = 0; s < targetSheets.length; s++) {
+        const sh = targetSheets[s];
+        const lr = sh.getLastRow();
+        if (lr <= 1 || sh.getLastColumn() < 20) continue;
+        const idsCol = sh.getRange(2, 20, lr - 1, 1).getValues();
+        for (let i = idsCol.length - 1; i >= 0; i--) {
+          if (String(idsCol[i][0]).trim() === id) {
+            sh.deleteRow(i + 2);
+            deletedRows++;
+          }
+        }
+        if (deletedRows > 0) break;
+      }
+      return ContentService.createTextOutput(JSON.stringify({ ok: true, action: "delete", deleted: deletedRows }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
     // منع التكرار: لو معرّف الفاتورة (العمود 20) موجود بالفعل في نفس التبويب، نرجّع ok:true بدون تكرار
     if (id && sheet.getLastRow() > 1) {
       const lastRow = sheet.getLastRow();
