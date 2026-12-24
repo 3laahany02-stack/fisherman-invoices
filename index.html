@@ -5817,14 +5817,10 @@ if('serviceWorker' in navigator){
     });
   }
 
-  function renderWalletReport(){
-    const box = document.getElementById('walletReportCapture');
-    const titleEl = document.getElementById('walletReportModalTitle');
-    const periodSel = document.getElementById('walletReportPeriodSelect');
-    if(!box) return;
-
+  function buildWalletReportMarkup(exportMode){
     const isVf = currentWalletKind === 'vfcash';
     const api = isVf ? window.__SAYYAD_VFCASH__ : window.__SAYYAD_CASH__;
+    const periodSel = document.getElementById('walletReportPeriodSelect');
     const period = periodSel ? periodSel.value : 'all';
     const periodLabels = { all: 'كل الحركات', today: 'اليوم فقط', '7d': 'آخر 7 أيام', month: 'هذا الشهر' };
 
@@ -5833,7 +5829,6 @@ if('serviceWorker' in navigator){
     const accentBorder = isVf ? '#fecaca' : '#a7f3d0';
     const reportTitle = isVf ? 'تقرير محفظة فودافون كاش' : 'تقرير خزينة النقدي';
     const outLabel = isVf ? 'إرسال' : 'تسليم';
-    if(titleEl) titleEl.textContent = `🖼️ ${reportTitle}`;
 
     const allTxs = api ? (api.getTransactions() || []) : [];
     const opening = api ? (Number(api.getOpening()) || 0) : 0;
@@ -5857,46 +5852,93 @@ if('serviceWorker' in navigator){
     const todayAr = new Date().toLocaleDateString('ar-EG');
     const timeAr = new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
 
-    const rowsHtml = txs.length
-      ? txs.map(tx => {
-          const isIn = tx.type === 'receive';
-          return `
-            <tr style="border-bottom:1px solid #f1f5f9;">
-              <td style="padding:7px 6px;font-size:11.5px;color:#475569;white-space:nowrap;">${escInvHtml(tx.dateStr || '')}</td>
-              <td style="padding:7px 6px;font-size:11.5px;white-space:nowrap;">
-                <span style="display:inline-block;padding:2px 7px;border-radius:999px;font-weight:800;font-size:10.5px;background:${isIn ? '#dcfce7' : '#fee2e2'};color:${isIn ? '#166534' : '#991b1b'};">
-                  ${isIn ? '📥 داخل' : '📤 خارج'}
-                </span>
-              </td>
-              <td style="padding:7px 6px;font-size:12px;color:#111827;font-weight:600;">${escInvHtml(tx.note || '—')}</td>
-              <td style="padding:7px 6px;font-size:12.5px;font-weight:900;text-align:left;white-space:nowrap;color:${isIn ? '#15803d' : '#dc2626'};">
-                ${isIn ? '+' : '-'}${fmt(tx.amount)}
-              </td>
-            </tr>
-          `;
-        }).join('')
-      : `<tr><td colspan="4" style="padding:16px;text-align:center;color:#64748b;font-size:13px;">لا توجد حركات في هذه الفترة</td></tr>`;
+    // Choose balanced multi-column layout for exported image so it's wide & crisp (never a long skinny strip)
+    let colCount = 1;
+    let exportWidth = 760;
+    if(exportMode){
+      if(txs.length > 96){ colCount = 4; exportWidth = 1920; }
+      else if(txs.length > 48){ colCount = 3; exportWidth = 1520; }
+      else if(txs.length > 18){ colCount = 2; exportWidth = 1140; }
+    }
 
-    box.innerHTML = `
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:2.5px solid ${accent};padding-bottom:12px;margin-bottom:14px;">
-        <div style="display:flex;align-items:center;gap:10px;">
-          <img src="./sayyad-logo.png" alt="الصياد" style="width:48px;height:48px;border-radius:10px;object-fit:contain;border:1px solid #e2e8f0;background:#fff;padding:2px;">
+    const renderTableChunk = (chunk, startIdx) => {
+      const rows = chunk.map((tx, i) => {
+        const isIn = tx.type === 'receive';
+        const rowBg = (i % 2 === 0) ? '#ffffff' : '#f8fafc';
+        const shortDate = String(tx.dateStr || '').replace(/^\d{4}-/, '');
+        return `
+          <tr style="background:${rowBg};border-bottom:1px solid #e2e8f0;">
+            <td style="padding:5px 4px;font-size:10.5px;color:#64748b;text-align:center;white-space:nowrap;">${startIdx + i + 1}</td>
+            <td style="padding:5px 5px;font-size:11px;color:#475569;white-space:nowrap;">${escInvHtml(shortDate)}</td>
+            <td style="padding:5px 4px;font-size:10.5px;white-space:nowrap;">
+              <span style="display:inline-block;padding:1.5px 6px;border-radius:999px;font-weight:800;font-size:10px;background:${isIn ? '#dcfce7' : '#fee2e2'};color:${isIn ? '#166534' : '#991b1b'};">
+                ${isIn ? 'داخل' : 'خارج'}
+              </span>
+            </td>
+            <td style="padding:5px 5px;font-size:11.5px;color:#0f172a;font-weight:700;word-break:break-word;">${escInvHtml(tx.note || '—')}</td>
+            <td style="padding:5px 5px;font-size:12px;font-weight:900;text-align:left;white-space:nowrap;color:${isIn ? '#15803d' : '#dc2626'};direction:ltr;">
+              ${isIn ? '+' : '-'}${fmt(tx.amount)}
+            </td>
+          </tr>
+        `;
+      }).join('');
+
+      return `
+        <div style="border:1.5px solid #cbd5e1;border-radius:10px;overflow:hidden;background:#fff;">
+          <table style="width:100%;border-collapse:collapse;">
+            <thead>
+              <tr style="background:${accent};color:#fff;">
+                <th style="padding:6px 4px;font-size:10.5px;text-align:center;width:24px;">#</th>
+                <th style="padding:6px 5px;font-size:11px;text-align:right;white-space:nowrap;">التاريخ</th>
+                <th style="padding:6px 4px;font-size:11px;text-align:right;white-space:nowrap;">النوع</th>
+                <th style="padding:6px 5px;font-size:11px;text-align:right;">البيان</th>
+                <th style="padding:6px 5px;font-size:11px;text-align:left;white-space:nowrap;">المبلغ</th>
+              </tr>
+            </thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+      `;
+    };
+
+    let tablesHtml = '';
+    if(!txs.length){
+      tablesHtml = `<div style="padding:18px;text-align:center;color:#64748b;font-size:13px;border:1px solid #e2e8f0;border-radius:10px;">لا توجد حركات في هذه الفترة</div>`;
+    } else if(colCount === 1){
+      tablesHtml = renderTableChunk(txs, 0);
+    } else {
+      const perCol = Math.ceil(txs.length / colCount);
+      const cols = [];
+      for(let c = 0; c < colCount; c++){
+        const start = c * perCol;
+        const slice = txs.slice(start, start + perCol);
+        if(slice.length) cols.push(renderTableChunk(slice, start));
+      }
+      tablesHtml = `<div style="display:grid;grid-template-columns:repeat(${cols.length},minmax(0,1fr));gap:12px;align-items:start;">${cols.join('')}</div>`;
+    }
+
+    const kpiCols = exportMode && colCount >= 2 ? 'repeat(4,minmax(0,1fr))' : 'repeat(2,minmax(0,1fr))';
+
+    const html = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:3px solid ${accent};padding-bottom:12px;margin-bottom:14px;">
+        <div style="display:flex;align-items:center;gap:12px;">
+          <img src="./sayyad-logo.png" alt="الصياد" style="width:54px;height:54px;border-radius:12px;object-fit:contain;border:1.5px solid #cbd5e1;background:#fff;padding:3px;">
           <div>
-            <div style="font-size:17px;font-weight:900;color:${accent};line-height:1.2;">${reportTitle}</div>
-            <div style="font-size:12px;color:#475569;font-weight:700;margin-top:3px;">
-              الصياد${repName ? ` &nbsp;•&nbsp; المندوب: ${escInvHtml(repName)}` : ''}
+            <div style="font-size:${exportMode ? '22px' : '17px'};font-weight:900;color:${accent};line-height:1.2;">${reportTitle}</div>
+            <div style="font-size:${exportMode ? '14px' : '12px'};color:#334155;font-weight:800;margin-top:4px;">
+              الصياد لملابس المحجبات${repName ? ` &nbsp;•&nbsp; المندوب: ${escInvHtml(repName)}` : ''}
             </div>
           </div>
         </div>
         <div style="text-align:left;">
-          <div style="display:inline-block;background:${accentBg};color:${accent};border:1px solid ${accentBorder};padding:2px 9px;border-radius:999px;font-size:11px;font-weight:800;">
-            ${periodLabels[period] || 'كل الحركات'}
+          <div style="display:inline-block;background:${accentBg};color:${accent};border:1.5px solid ${accentBorder};padding:3px 12px;border-radius:999px;font-size:12px;font-weight:900;">
+            ${periodLabels[period] || 'كل الحركات'} (${txs.length} حركة)
           </div>
-          <div style="font-size:11px;color:#64748b;margin-top:4px;">${escInvHtml(todayAr)} · ${escInvHtml(timeAr)}</div>
+          <div style="font-size:11.5px;color:#475569;font-weight:700;margin-top:5px;">${escInvHtml(todayAr)} · ${escInvHtml(timeAr)}</div>
         </div>
       </div>
 
-      <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:14px;">
+      <div style="display:grid;grid-template-columns:${kpiCols};gap:10px;margin-bottom:12px;">
         <div style="background:#f0fdf4;border:1.5px solid #86efac;border-radius:12px;padding:10px 12px;">
           <div style="font-size:11.5px;color:#166534;font-weight:800;">🟢 اللي داخل (استلام · ${inCount})</div>
           <div style="font-size:20px;font-weight:900;color:#14532d;margin-top:2px;">+${fmt(totalIn)} <span style="font-size:12px;">ج.م</span></div>
@@ -5905,45 +5947,65 @@ if('serviceWorker' in navigator){
           <div style="font-size:11.5px;color:#991b1b;font-weight:800;">🔴 اللي خارج (${outLabel} · ${outCount})</div>
           <div style="font-size:20px;font-weight:900;color:#7f1d1d;margin-top:2px;">-${fmt(totalOut)} <span style="font-size:12px;">ج.م</span></div>
         </div>
-        <div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:12px;padding:9px 12px;">
-          <div style="font-size:11px;color:#475569;font-weight:700;">🏦 الرصيد الافتتاحي</div>
-          <div style="font-size:16px;font-weight:900;color:#0f172a;margin-top:2px;">${fmt(opening)} <span style="font-size:11.5px;">ج.م</span></div>
+        <div style="background:#f8fafc;border:1.5px solid #cbd5e1;border-radius:12px;padding:10px 12px;">
+          <div style="font-size:11.5px;color:#475569;font-weight:800;">🏦 الرصيد الافتتاحي</div>
+          <div style="font-size:18px;font-weight:900;color:#0f172a;margin-top:2px;">${fmt(opening)} <span style="font-size:11.5px;">ج.م</span></div>
         </div>
-        <div style="background:${accentBg};border:1.5px solid ${accent};border-radius:12px;padding:9px 12px;">
-          <div style="font-size:11px;color:${accent};font-weight:800;">💰 ${period === 'all' ? 'الرصيد / المديونية الحالية' : 'صافي الفترة (داخل - خارج)'}</div>
-          <div style="font-size:17px;font-weight:900;color:${accent};margin-top:2px;">${fmt(period === 'all' ? currentDebt : periodNet)} <span style="font-size:11.5px;">ج.م</span></div>
+        <div style="background:${accentBg};border:2px solid ${accent};border-radius:12px;padding:10px 12px;">
+          <div style="font-size:11.5px;color:${accent};font-weight:900;">💰 ${period === 'all' ? 'الرصيد / المديونية الحالية' : 'صافي الفترة (داخل - خارج)'}</div>
+          <div style="font-size:20px;font-weight:900;color:${accent};margin-top:2px;">${fmt(period === 'all' ? currentDebt : periodNet)} <span style="font-size:12px;">ج.م</span></div>
         </div>
       </div>
 
       ${sumFlow > 0 ? `
-      <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;margin-bottom:14px;">
-        <div style="display:flex;justify-content:space-between;font-size:11.5px;font-weight:800;margin-bottom:6px;">
+      <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:8px 12px;margin-bottom:12px;">
+        <div style="display:flex;justify-content:space-between;font-size:11.5px;font-weight:800;margin-bottom:5px;">
           <span style="color:#15803d;">🟢 الداخل: ${inPct}%</span>
           <span style="color:#dc2626;">🔴 الخارج: ${outPct}%</span>
         </div>
-        <div style="height:10px;border-radius:999px;overflow:hidden;display:flex;background:#e2e8f0;">
+        <div style="height:9px;border-radius:999px;overflow:hidden;display:flex;background:#e2e8f0;">
           <div style="width:${inPct}%;background:#16a34a;"></div>
           <div style="width:${outPct}%;background:#dc2626;"></div>
         </div>
       </div>` : ''}
 
-      <div style="font-size:12.5px;font-weight:800;color:#1e293b;margin-bottom:6px;">تفاصيل الحركات (${txs.length})</div>
-      <table style="width:100%;border-collapse:collapse;">
-        <thead>
-          <tr style="background:#f1f5f9;border-bottom:1.5px solid #cbd5e1;">
-            <th style="padding:7px 6px;font-size:11.5px;text-align:right;color:#334155;">التاريخ</th>
-            <th style="padding:7px 6px;font-size:11.5px;text-align:right;color:#334155;">الحركة</th>
-            <th style="padding:7px 6px;font-size:11.5px;text-align:right;color:#334155;">البيان</th>
-            <th style="padding:7px 6px;font-size:11.5px;text-align:left;color:#334155;">المبلغ</th>
-          </tr>
-        </thead>
-        <tbody>${rowsHtml}</tbody>
-      </table>
+      <div style="font-size:13px;font-weight:900;color:#1e293b;margin-bottom:8px;">تفاصيل الحركات (${txs.length})${exportMode && colCount > 1 ? ` — موزّعة على ${colCount} أعمدة للوضوح` : ''}</div>
+      ${tablesHtml}
 
-      <div style="text-align:center;font-size:11px;color:#94a3b8;margin-top:14px;padding-top:8px;border-top:1px dashed #e2e8f0;">
-        تقرير آلي من نظام الصياد
+      <div style="text-align:center;font-size:11.5px;font-weight:700;color:#64748b;margin-top:14px;padding-top:8px;border-top:1px dashed #cbd5e1;">
+        تقرير آلي من نظام الصياد لملابس المحجبات
       </div>
     `;
+
+    return { html, reportTitle, exportWidth };
+  }
+
+  function renderWalletReport(){
+    const box = document.getElementById('walletReportCapture');
+    const titleEl = document.getElementById('walletReportModalTitle');
+    if(!box) return;
+    const { html, reportTitle } = buildWalletReportMarkup(false);
+    if(titleEl) titleEl.textContent = `🖼️ ${reportTitle}`;
+    box.innerHTML = html;
+  }
+
+  async function exportWalletReportHD(btnEl){
+    const prefix = currentWalletKind === 'vfcash' ? 'vodafone-cash-report' : 'cash-wallet-report';
+    const title = currentWalletKind === 'vfcash' ? 'تقرير فودافون كاش - الصياد' : 'تقرير خزينة النقدي - الصياد';
+    const { html, exportWidth } = buildWalletReportMarkup(true);
+    const stage = document.createElement('div');
+    stage.style.cssText = [
+      'position:fixed;left:-99999px;top:0;z-index:-1;',
+      `width:${exportWidth}px;background:#ffffff;color:#0f172a;`,
+      'padding:24px;box-sizing:border-box;direction:rtl;font-family:inherit;'
+    ].join('');
+    stage.innerHTML = html;
+    document.body.appendChild(stage);
+    try{
+      await shareElementAsImage(stage, prefix, title, btnEl);
+    } finally {
+      setTimeout(() => { if(stage.parentNode) stage.parentNode.removeChild(stage); }, 1200);
+    }
   }
 
   function openWalletReport(kind){
@@ -5968,9 +6030,7 @@ if('serviceWorker' in navigator){
   if(closeBtn && modal) closeBtn.addEventListener('click', () => modal.style.display = 'none');
   if(modal) modal.addEventListener('click', e => { if(e.target === modal) modal.style.display = 'none'; });
   if(shareBtn) shareBtn.addEventListener('click', function(){
-    const prefix = currentWalletKind === 'vfcash' ? 'vodafone-cash-report' : 'cash-wallet-report';
-    const title = currentWalletKind === 'vfcash' ? 'تقرير فودافون كاش - الصياد' : 'تقرير خزينة النقدي - الصياد';
-    shareElementAsImage(document.getElementById('walletReportCapture'), prefix, title, this);
+    exportWalletReportHD(this);
   });
 })();
 </script>
