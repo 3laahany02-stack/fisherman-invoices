@@ -1,4 +1,4 @@
-const CACHE_NAME = 'invoice-app-v55';
+const CACHE_NAME = 'invoice-app-v56';
 const ASSETS = ['./', './index.html', './sayyad-logo.png', './cloud-admin.js', './vodafone-cash.js', './cash-wallet.js', './xlsx.full.min.js', './sayad_stock_template.xlsx'];
 
 self.addEventListener('install', (event) => {

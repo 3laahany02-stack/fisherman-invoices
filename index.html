@@ -1880,7 +1880,7 @@ async function deletePaymentFromStorage(id){
 }
 
 /* ================= GOOGLE SHEET SYNC (إلزامي — طابور قبل الإرسال + تأكيد رد حقيقي + إعادة تلقائية) ================= */
-const SHEET_SYNC_URL = "https://script.google.com/macros/s/AKfycbx_4g0cIYSpM8K_qLhv-Z9DCdRDQ-eol9tku4W8RvjIxyL4Iz1bRs_X0yqTPz3c_ja6BA/exec";
+const SHEET_SYNC_URL = "https://script.google.com/macros/s/AKfycbxhwgTq1IEypHZAH7wI-08wtnpMb14z4Zkel6ec8HXqQgeKj2htr9FO9jxweZYLYTG4og/exec";
 let isRetryingSyncs = false;
 const activeSyncingIds = new Set();
 
@@ -1994,6 +1994,7 @@ async function retryPendingSyncs(manual = false){
 
   let syncedCount = 0;
   let failedCount = 0;
+  let lastErrorMsg = '';
   try{
     const queue = await getSyncQueue();
     const map = new Map();
@@ -2028,6 +2029,8 @@ async function retryPendingSyncs(manual = false){
         syncedCount++;
       }catch(e){
         failedCount++;
+        lastErrorMsg = (e && e.message) ? String(e.message) : 'خطأ في الاتصال';
+        console.warn('[SheetSync] Retry failed for', item.id, lastErrorMsg);
       }finally{
         activeSyncingIds.delete(item.id);
       }
@@ -2041,9 +2044,9 @@ async function retryPendingSyncs(manual = false){
       if(listScreen && !listScreen.classList.contains('hidden')){
         renderInvoiceList();
       }
-      if(manual) showToast(`✅ تم ترحيل ${syncedCount} فاتورة معلّقة للإكسيل`);
+      if(manual) showToast(`✅ تم ترحيل ${syncedCount} فاتورة معلّقة للإكسيل` + (failedCount > 0 ? ` (وفشل ${failedCount})` : ''));
     } else if(manual && failedCount > 0){
-      showToast(`⚠️ تعذّر ترحيل ${failedCount} فاتورة — تأكد من الإنترنت وحاول تاني`);
+      showToast(`⚠️ تعذّر ترحيل ${failedCount} فاتورة (${lastErrorMsg || 'خطأ اتصال'})`);
     } else if(manual){
       showToast('✅ جميع الفواتير مرحّلة بالفعل');
     }

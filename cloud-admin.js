@@ -244,7 +244,14 @@ async function pushImpersonatedDeltaToUser() {
   }
 }
 
-function stripHeavyFields(arr, maxCount, maxBytes = 700000) {
+const utf8Encoder = typeof TextEncoder !== "undefined" ? new TextEncoder() : null;
+function utf8ByteLength(str) {
+  if (!str) return 0;
+  if (utf8Encoder) return utf8Encoder.encode(str).length;
+  return str.length * 2;
+}
+
+function stripHeavyFields(arr, maxCount, maxBytes = 400000) {
   if (!Array.isArray(arr)) return [];
   const out = [];
   let totalBytes = 2;
@@ -253,12 +260,31 @@ function stripHeavyFields(arr, maxCount, maxBytes = 700000) {
     const copy = { ...arr[i] };
     if (copy.receiptImage && copy.receiptImage.length > 500) copy.receiptImage = "[image]";
     if (copy.image && copy.image.length > 500) copy.image = "[image]";
-    const size = JSON.stringify(copy).length + 1;
+    // Measure real UTF-8 bytes + Firestore map overhead so Arabic docs never exceed 1MB
+    const size = utf8ByteLength(JSON.stringify(copy)) + 160;
     if (out.length > 0 && totalBytes + size > maxBytes) break;
     out.push(copy);
     totalBytes += size;
   }
   return out;
+}
+
+function packWalletTransactions(allTx, rawOpening, maxCount = 500, maxBytes = 85000) {
+  const list = Array.isArray(allTx) ? allTx : [];
+  const kept = stripHeavyFields(list, maxCount, maxBytes);
+  let effectiveOpening = parseFloat(rawOpening) || 0;
+  if (kept.length < list.length) {
+    for (let i = kept.length; i < list.length; i++) {
+      const tx = list[i];
+      const amt = parseFloat(tx && tx.amount) || 0;
+      if (tx && tx.type === "receive") effectiveOpening += amt;
+      else effectiveOpening -= amt;
+    }
+  }
+  return {
+    transactions: kept,
+    opening: Math.round(effectiveOpening * 100) / 100
+  };
 }
 
 async function syncMySnapshotNow() {
@@ -278,30 +304,47 @@ async function syncMySnapshotNow() {
       if (!isNaN(n)) totalDozens += n;
     }
 
-    await setDoc(doc(db, "devices", myDeviceId), {
-      deviceId: myDeviceId,
-      deviceName,
-      inventory,
-      stockBalances,
-      openingBalances,
-      totalDozens: Math.round(totalDozens * 100) / 100,
-      invoicesCount: invoices.length,
-      recentInvoices: stripHeavyFields(invoices, 2000, 700000),
-      paymentsCount: payments.length,
-      recentPayments: stripHeavyFields(payments, 500, 120000),
-      vfCashDebt: window.__SAYYAD_VFCASH__ ? window.__SAYYAD_VFCASH__.getDebt() : 0,
-      vfCashCount: window.__SAYYAD_VFCASH__ ? window.__SAYYAD_VFCASH__.getTransactions().length : 0,
-      vfCashOpeningSet: localStorage.getItem("vfcash:opening_set") === "1",
-      vfCashOpening: window.__SAYYAD_VFCASH__ ? window.__SAYYAD_VFCASH__.getOpening() : 0,
-      vfCashTransactions: window.__SAYYAD_VFCASH__ ? window.__SAYYAD_VFCASH__.getTransactions().slice(0, 60) : [],
-      cashWalletDebt: window.__SAYYAD_CASH__ ? window.__SAYYAD_CASH__.getDebt() : 0,
-      cashWalletCount: window.__SAYYAD_CASH__ ? window.__SAYYAD_CASH__.getTransactions().length : 0,
-      cashWalletOpeningSet: localStorage.getItem("cashwallet:opening_set") === "1",
-      cashWalletOpening: window.__SAYYAD_CASH__ ? window.__SAYYAD_CASH__.getOpening() : 0,
-      cashWalletTransactions: window.__SAYYAD_CASH__ ? window.__SAYYAD_CASH__.getTransactions().slice(0, 60) : [],
-      lastSeen: serverTimestamp(),
-      lastSeenMs: Date.now()
-    }, { merge: true });
+    const vfAll = window.__SAYYAD_VFCASH__ ? window.__SAYYAD_VFCASH__.getTransactions() : [];
+    const vfRawOpening = window.__SAYYAD_VFCASH__ ? window.__SAYYAD_VFCASH__.getOpening() : 0;
+    const cwAll = window.__SAYYAD_CASH__ ? window.__SAYYAD_CASH__.getTransactions() : [];
+    const cwRawOpening = window.__SAYYAD_CASH__ ? window.__SAYYAD_CASH__.getOpening() : 0;
+
+    const buildPayload = (invBytes, payBytes, walletMax, walletBytes) => {
+      const vfPack = packWalletTransactions(vfAll, vfRawOpening, walletMax, walletBytes);
+      const cwPack = packWalletTransactions(cwAll, cwRawOpening, walletMax, walletBytes);
+      return {
+        deviceId: myDeviceId,
+        deviceName,
+        inventory,
+        stockBalances,
+        openingBalances,
+        totalDozens: Math.round(totalDozens * 100) / 100,
+        invoicesCount: invoices.length,
+        recentInvoices: stripHeavyFields(invoices, 1500, invBytes),
+        paymentsCount: payments.length,
+        recentPayments: stripHeavyFields(payments, 500, payBytes),
+        vfCashDebt: window.__SAYYAD_VFCASH__ ? window.__SAYYAD_VFCASH__.getDebt() : 0,
+        vfCashCount: vfAll.length,
+        vfCashOpeningSet: localStorage.getItem("vfcash:opening_set") === "1",
+        vfCashOpening: vfPack.opening,
+        vfCashTransactions: vfPack.transactions,
+        cashWalletDebt: window.__SAYYAD_CASH__ ? window.__SAYYAD_CASH__.getDebt() : 0,
+        cashWalletCount: cwAll.length,
+        cashWalletOpeningSet: localStorage.getItem("cashwallet:opening_set") === "1",
+        cashWalletOpening: cwPack.opening,
+        cashWalletTransactions: cwPack.transactions,
+        lastSeen: serverTimestamp(),
+        lastSeenMs: Date.now()
+      };
+    };
+
+    const devRef = doc(db, "devices", myDeviceId);
+    try {
+      await setDoc(devRef, buildPayload(400000, 75000, 500, 85000));
+    } catch (firstErr) {
+      console.warn("[CloudSync] Full snapshot failed, retrying compact payload:", firstErr.message || firstErr);
+      await setDoc(devRef, buildPayload(140000, 25000, 120, 35000));
+    }
   } catch (e) {
     console.warn("[CloudSync] Snapshot sync skipped:", e.message || e);
   }
