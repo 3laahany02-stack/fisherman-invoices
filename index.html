@@ -1876,14 +1876,14 @@ async function deleteInvoiceFromStorage(id){
   if(window.__SAYYAD_CUSTOMERS__) window.__SAYYAD_CUSTOMERS__.refreshUI();
   if(window.__SAYYAD_CLOUD_SYNC__) window.__SAYYAD_CLOUD_SYNC__();
   updatePendingSyncUI();
-  // Also request deletion from Google Sheet by invoice ID (non-blocking)
+  // Also request deletion from Google Sheet by invoice ID (queued if offline/failed)
   if(SHEET_SYNC_URL && id){
-    fetch(SHEET_SYNC_URL, {
-      method: 'POST',
-      redirect: 'follow',
-      headers: {'Content-Type':'text/plain;charset=utf-8'},
-      body: JSON.stringify({ action: 'delete', id: String(id), deviceName: deletedDevName || savedDeviceName || '' })
-    }).catch(() => {});
+    const delDev = deletedDevName || savedDeviceName || '';
+    const delPayload = { action: 'delete', id: String(id), deviceName: delDev };
+    sendToSheet(delPayload).catch(async () => {
+      await queueForSync({ id: 'del:' + id, invoiceId: String(id), type: 'delete_invoice', deviceName: delDev });
+      updatePendingSyncUI();
+    });
   }
 }
 
@@ -2047,7 +2047,7 @@ async function retryPendingSyncs(manual = false){
     queue.forEach(q => {
       const id = typeof q === 'object' ? q.id : q;
       const type = (typeof q === 'object' && q.type) ? q.type : 'invoice';
-      if(id) map.set(id, { id, type });
+      if(id) map.set(id, typeof q === 'object' ? { ...q, id, type } : { id, type });
     });
     const allInvs = await listInvoices();
     allInvs.forEach(inv => {
@@ -2060,6 +2060,13 @@ async function retryPendingSyncs(manual = false){
       if(activeSyncingIds.has(item.id)) continue;
       activeSyncingIds.add(item.id);
       try{
+        if(item.type === 'delete_invoice'){
+          const targetId = item.invoiceId || String(item.id).replace(/^del:/, '');
+          await sendToSheet({ action: 'delete', id: targetId, deviceName: item.deviceName || '' });
+          await removeFromSyncQueue(item.id);
+          syncedCount++;
+          continue;
+        }
         const key = (item.type === 'payment' ? 'payment:' : 'invoice:') + item.id;
         let rec = await window.storage.get(key, false).catch(() => null);
         if(!rec || !rec.value){

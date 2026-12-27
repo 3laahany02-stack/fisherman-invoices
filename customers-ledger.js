@@ -64,7 +64,7 @@
     return typeof window.__SAYYAD_IS_ADMIN__ === "function" && !!window.__SAYYAD_IS_ADMIN__();
   }
 
-  function upsertMasterCustomer({ name, area, code, phone, openingDebt } = {}) {
+  function upsertMasterCustomer({ name, area, code, phone, openingDebt, silentSave = false } = {}) {
     loadMasterCustomers();
     const cleanName = String(name || "").replace(/\s+/g, " ").trim();
     if (!cleanName) return null;
@@ -74,6 +74,8 @@
     const hasExplicitDebt = openingDebt !== undefined && openingDebt !== null && String(openingDebt).trim() !== "";
     const parsedDebt = hasExplicitDebt ? parseFloat(String(openingDebt).replace(/,/g, "")) : NaN;
     const validExplicitDebt = admin && hasExplicitDebt && !isNaN(parsedDebt);
+    const nextDebt = validExplicitDebt ? Math.round(parsedDebt * 100) / 100 : 0;
+    const cutoffNowMs = Date.now() - 2 * 60 * 1000; // 2-minute clock-skew margin
 
     let existing = masterCustomers.find((c) =>
       (cleanCode && c.code && String(c.code).trim() === cleanCode) || normAr(c.name) === key
@@ -84,9 +86,14 @@
       if (cleanCode !== "") existing.code = cleanCode;
       if (phone !== undefined && String(phone).trim() !== "") existing.phone = String(phone).trim();
       // Only Admin with an EXPLICIT value can modify opening debt — saving a phone/area NEVER zeroes it!
+      // Only advance openingAsOfMs when the openingDebt value ACTUALLY changed (or was never set),
+      // so re-uploading the Excel sheet to add new customers NEVER hides recent transactions!
       if (validExplicitDebt) {
-        existing.openingDebt = Math.round(parsedDebt * 100) / 100;
-        existing.openingAsOfMs = Date.now();
+        const prevDebt = Math.round((Number(existing.openingDebt) || 0) * 100) / 100;
+        if (prevDebt !== nextDebt || !existing.openingAsOfMs) {
+          existing.openingDebt = nextDebt;
+          existing.openingAsOfMs = cutoffNowMs;
+        }
       }
       existing.updatedAt = Date.now();
     } else {
@@ -97,13 +104,13 @@
         area: String(area || "").trim(),
         code: cleanCode,
         phone: String(phone || "").trim(),
-        openingDebt: validExplicitDebt ? Math.round(parsedDebt * 100) / 100 : 0,
-        openingAsOfMs: validExplicitDebt ? nowMs : 0,
+        openingDebt: validExplicitDebt ? nextDebt : 0,
+        openingAsOfMs: validExplicitDebt ? cutoffNowMs : 0,
         createdAt: nowMs
       };
       masterCustomers.push(existing);
     }
-    saveMasterCustomers();
+    if (!silentSave) saveMasterCustomers();
     return existing;
   }
 
@@ -760,10 +767,13 @@
             area: String(area || "").trim(),
             code: String(code || "").trim(),
             phone: String(phone || "").trim(),
-            openingDebt: debtRaw === "" ? 0 : parseFloat(String(debtRaw).replace(/,/g, "")) || 0
+            openingDebt: debtRaw === "" ? 0 : parseFloat(String(debtRaw).replace(/,/g, "")) || 0,
+            silentSave: true
           });
           imported++;
         }
+        // Single batched save & cloud sync for the entire Excel import (instead of 1 write per row)
+        if (imported > 0) saveMasterCustomers();
         await renderCustomersScreen();
         window.__SAYYAD_BRIDGE__?.showToast(`✅ تم استيراد وتحديث ${imported} عميل بنجاح`);
       } catch (e) {
