@@ -64,7 +64,7 @@
     return typeof window.__SAYYAD_IS_ADMIN__ === "function" && !!window.__SAYYAD_IS_ADMIN__();
   }
 
-  function upsertMasterCustomer({ name, area, code, phone, openingDebt, silentSave = false } = {}) {
+  function upsertMasterCustomer({ name, area, code, phone, openingDebt, silentSave = false, forceResetCutoff = false } = {}) {
     loadMasterCustomers();
     const cleanName = String(name || "").replace(/\s+/g, " ").trim();
     if (!cleanName) return null;
@@ -86,11 +86,10 @@
       if (cleanCode !== "") existing.code = cleanCode;
       if (phone !== undefined && String(phone).trim() !== "") existing.phone = String(phone).trim();
       // Only Admin with an EXPLICIT value can modify opening debt — saving a phone/area NEVER zeroes it!
-      // Only advance openingAsOfMs when the openingDebt value ACTUALLY changed (or was never set),
-      // so re-uploading the Excel sheet to add new customers NEVER hides recent transactions!
+      // Advance openingAsOfMs when openingDebt changed, was never set, or Admin explicitly edited a single customer (forceResetCutoff).
       if (validExplicitDebt) {
         const prevDebt = Math.round((Number(existing.openingDebt) || 0) * 100) / 100;
-        if (prevDebt !== nextDebt || !existing.openingAsOfMs) {
+        if (forceResetCutoff || prevDebt !== nextDebt || !existing.openingAsOfMs) {
           existing.openingDebt = nextDebt;
           existing.openingAsOfMs = cutoffNowMs;
         }
@@ -626,12 +625,12 @@
         }
         const val = prompt(`تعديل الرصيد الافتتاحي (المديونية السابقة) للعميل "${cust.name}":`, String(cust.openingDebt || 0));
         if (val === null) return;
-        const num = parseFloat(val);
+        const num = parseFloat(String(val).replace(/,/g, ""));
         if (isNaN(num)) {
           window.__SAYYAD_BRIDGE__?.showToast("⚠️ يرجى إدخال رقم صحيح");
           return;
         }
-        upsertMasterCustomer({ name: cust.name, area: cust.area, code: cust.code, phone: cust.phone, openingDebt: num });
+        upsertMasterCustomer({ name: cust.name, area: cust.area, code: cust.code, phone: cust.phone, openingDebt: num, forceResetCutoff: true });
         renderCustomersScreen().then(() => {
           const updated = cachedLedgers.find((x) => x.key === cust.key);
           if (updated) openCustomerLedgerModal(updated);
@@ -838,7 +837,8 @@
           name,
           area,
           code,
-          openingDebt: debtRaw === "" ? undefined : parseFloat(debtRaw)
+          openingDebt: debtRaw === "" ? undefined : parseFloat(debtRaw.replace(/,/g, "")),
+          forceResetCutoff: debtRaw !== ""
         });
         document.getElementById("clNewName").value = "";
         document.getElementById("clNewArea").value = "";
