@@ -762,12 +762,14 @@
           const area = pick(r, ["منطق", "محافظ", "area"]);
           const code = pick(r, ["كود", "code"]);
           const phone = pick(r, ["تليفون", "هاتف", "موبايل", "phone"]);
+          const hasDebtCell = debtRaw !== "" && debtRaw !== null && debtRaw !== undefined && String(debtRaw).trim() !== "";
+          const parsedDebtCell = hasDebtCell ? parseFloat(String(debtRaw).replace(/,/g, "")) : NaN;
           upsertMasterCustomer({
             name: String(name).trim(),
             area: String(area || "").trim(),
             code: String(code || "").trim(),
             phone: String(phone || "").trim(),
-            openingDebt: debtRaw === "" ? 0 : parseFloat(String(debtRaw).replace(/,/g, "")) || 0,
+            openingDebt: (hasDebtCell && !isNaN(parsedDebtCell)) ? parsedDebtCell : undefined,
             silentSave: true
           });
           imported++;
