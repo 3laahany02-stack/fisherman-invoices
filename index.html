@@ -1911,6 +1911,14 @@ async function listPayments(){
   }catch(e){ return []; }
 }
 async function deletePaymentFromStorage(id){
+  let deletedDevName = '';
+  try{
+    const existing = await window.storage.get('payment:'+id, false);
+    if(existing && existing.value){
+      const parsed = JSON.parse(existing.value);
+      deletedDevName = parsed.deviceName || '';
+    }
+  }catch(e){}
   try{ await window.storage.delete('payment:'+id, false); }catch(e){ return false; }
   try{ await removeFromSyncQueue(id); }catch(e){}
   if(window.__SAYYAD_CASH__ && typeof window.__SAYYAD_CASH__.removeBySource === 'function'){
@@ -1922,6 +1930,14 @@ async function deletePaymentFromStorage(id){
   if(window.__SAYYAD_CUSTOMERS__) window.__SAYYAD_CUSTOMERS__.refreshUI();
   if(window.__SAYYAD_CLOUD_SYNC__) window.__SAYYAD_CLOUD_SYNC__();
   updatePendingSyncUI();
+  // Also request deletion from Google Sheet by payment ID (queued if offline/failed)
+  if(SHEET_SYNC_URL && id){
+    const delDev = deletedDevName || savedDeviceName || '';
+    sendToSheet({ action: 'delete', id: String(id), deviceName: delDev }).catch(async () => {
+      await queueForSync({ id: 'del:' + id, invoiceId: String(id), type: 'delete_invoice', deviceName: delDev });
+      updatePendingSyncUI();
+    });
+  }
   return true;
 }
 
@@ -5692,10 +5708,12 @@ if(paySearch){
   paySearch.addEventListener('input', ()=> refreshPaymentsTable());
 }
 
-// Save Payment Button Handler
+// Save Payment Button Handler (with double-submit lock)
 const savePayBtn = document.getElementById('savePaymentRecordBtn');
+let isSavingPayment = false;
 if(savePayBtn){
   savePayBtn.addEventListener('click', async ()=>{
+    if(isSavingPayment) return;
     const partyInput = document.getElementById('payPartyInput');
     const amountInput = document.getElementById('payAmountInput');
     const noteInput = document.getElementById('payNoteInput');
@@ -5714,6 +5732,10 @@ if(savePayBtn){
       if(amountInput) amountInput.focus();
       return;
     }
+
+    isSavingPayment = true;
+    savePayBtn.disabled = true;
+    try {
 
     const devName = (savedDeviceName || state.deviceName || "").trim();
     const payNum = 'PAY-' + Date.now().toString().slice(-5);
@@ -5796,6 +5818,10 @@ if(savePayBtn){
       if(sync.ok) showToast('تم ترحيل السداد إلى الإكسيل بنجاح ✅');
       else showToast('تم حفظ السداد محلياً وسيتم ترحيله للإكسيل تلقائياً عند توفر الإنترنت');
     });
+    } finally {
+      isSavingPayment = false;
+      savePayBtn.disabled = false;
+    }
   });
 }
 

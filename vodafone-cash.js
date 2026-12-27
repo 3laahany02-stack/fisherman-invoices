@@ -611,18 +611,36 @@
       },
       removeBySource: ({ sourceInvoiceId = "", sourcePaymentId = "" }) => {
         loadTransactions();
-        const before = vfTransactions.length;
-        vfTransactions = vfTransactions.filter((t) => {
-          if (sourceInvoiceId && t.sourceInvoiceId === sourceInvoiceId) return false;
-          if (sourcePaymentId && t.sourcePaymentId === sourcePaymentId) return false;
-          return true;
-        });
-        if (vfTransactions.length !== before) {
+        const removed = [];
+        const kept = [];
+        for (const t of vfTransactions) {
+          const matchInv = sourceInvoiceId && t.sourceInvoiceId === sourceInvoiceId;
+          const matchPay = sourcePaymentId && t.sourcePaymentId === sourcePaymentId;
+          if (matchInv || matchPay) removed.push(t);
+          else kept.push(t);
+        }
+        if (removed.length > 0) {
+          vfTransactions = kept;
           saveTransactions();
           renderVfCashScreen();
+          // Also remove deleted auto-posted entries from dedicated Vodafone Cash Google Sheet
+          for (const tx of removed) {
+            if (tx && tx.synced) {
+              deleteTxFromDedicatedSheet(tx).catch(() => {});
+            }
+          }
         }
       }
     };
+
+    // Auto-retry unsynced Vodafone Cash entries when online / app opens / returns to tab
+    window.addEventListener("online", () => retryUnsyncedVfCash());
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && navigator.onLine) retryUnsyncedVfCash();
+    });
+    setTimeout(() => {
+      if (navigator.onLine) retryUnsyncedVfCash();
+    }, 5000);
   }
 
   if (document.readyState === "loading") {
