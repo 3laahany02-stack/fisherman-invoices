@@ -42,6 +42,7 @@ const IMP_ID_KEY = "__IMPERSONATING_DEVICE_ID__";
 const IMP_NAME_KEY = "__IMPERSONATING_NAME__";
 const IMP_BACKUP_KEY = "__ADMIN_ORIGINAL_BACKUP__";
 const IMP_INITIAL_STOCK_KEY = "__IMP_INITIAL_STOCK__";
+const IMP_INITIAL_PRICES_KEY = "__IMP_INITIAL_PRICES__";
 
 let db = null;
 let auth = null;
@@ -98,6 +99,32 @@ function computeStockDelta(initialStock, currentStock) {
     const newVal = parseFloat(currentStock?.[k]) || 0;
     const diff = Math.round((newVal - oldVal) * 1000) / 1000;
     if (diff !== 0) delta[k] = diff;
+  }
+  return delta;
+}
+
+function buildPricesMap(products) {
+  const map = {};
+  if (!Array.isArray(products)) return map;
+  products.forEach((p) => {
+    const name = String(p && p.name || "").trim();
+    if (!name) return;
+    map[name] = Math.round((Number(p.price) || 0) * 100) / 100;
+  });
+  return map;
+}
+
+function computePriceDelta(initialPrices, currentPrices) {
+  const delta = {};
+  const initObj = initialPrices || {};
+  const curObj = currentPrices || {};
+  for (const [name, rawVal] of Object.entries(curObj)) {
+    const curVal = Math.round((Number(rawVal) || 0) * 100) / 100;
+    const isNew = !(name in initObj);
+    const oldVal = Math.round((Number(initObj[name]) || 0) * 100) / 100;
+    if (isNew || (curVal > 0 && Math.abs(curVal - oldVal) > 0.001)) {
+      delta[name] = curVal;
+    }
   }
   return delta;
 }
@@ -169,6 +196,11 @@ function enterImpersonation(user) {
   localStorage.setItem(IMP_ID_KEY, user.deviceId);
   localStorage.setItem(IMP_NAME_KEY, devName);
   localStorage.setItem(IMP_INITIAL_STOCK_KEY, JSON.stringify(stockCopy));
+  if (user.productPrices && typeof user.productPrices === "object") {
+    localStorage.setItem(IMP_INITIAL_PRICES_KEY, JSON.stringify(user.productPrices));
+  } else {
+    localStorage.removeItem(IMP_INITIAL_PRICES_KEY);
+  }
   location.reload();
 }
 
@@ -195,6 +227,7 @@ function exitImpersonation() {
   localStorage.removeItem(IMP_ID_KEY);
   localStorage.removeItem(IMP_NAME_KEY);
   localStorage.removeItem(IMP_INITIAL_STOCK_KEY);
+  localStorage.removeItem(IMP_INITIAL_PRICES_KEY);
   location.reload();
 }
 
@@ -219,13 +252,21 @@ function renderImpersonationBanner() {
   document.body.prepend(banner);
   document.getElementById("caImpExitBtn").onclick = exitImpersonation;
   document.getElementById("caImpPushNowBtn").onclick = async () => {
-    const sent = await pushImpersonatedDeltaToUser();
-    if (sent) getBridge()?.showToast("🚀 تم إرسال فروق المخزون لموبايل المندوب بأمان!");
-    else getBridge()?.showToast("لا توجد تعديلات جديدة في المخزون لإرسالها");
+    const sent = await pushImpersonatedDeltaToUser({ showAutoToast: false });
+    if (sent) getBridge()?.showToast("🚀 تم إرسال فروق المخزون والأسعار لموبايل المندوب بأمان!");
+    else getBridge()?.showToast("لا توجد تعديلات جديدة في المخزون أو الأسعار لإرسالها (كل التعديلات اتبعتت بالفعل ✅)");
   };
+
+  // Capture initial prices baseline on first load if rep doc didn't have productPrices yet
+  if (!localStorage.getItem(IMP_INITIAL_PRICES_KEY)) {
+    const b = getBridge();
+    if (b && typeof b.getProducts === "function") {
+      localStorage.setItem(IMP_INITIAL_PRICES_KEY, JSON.stringify(buildPricesMap(b.getProducts())));
+    }
+  }
 }
 
-async function pushImpersonatedDeltaToUser() {
+async function pushImpersonatedDeltaToUser({ showAutoToast = false } = {}) {
   const impId = getImpersonatedId();
   const b = getBridge();
   if (!db || !impId || !b || !isAdminUser) return false;
@@ -234,21 +275,42 @@ async function pushImpersonatedDeltaToUser() {
     let initialStock = {};
     try { initialStock = JSON.parse(localStorage.getItem(IMP_INITIAL_STOCK_KEY) || "{}"); } catch (e) {}
 
-    const delta = computeStockDelta(initialStock, currentStock);
-    if (Object.keys(delta).length === 0) return false;
+    const currentPrices = buildPricesMap(b.getProducts());
+    let initialPrices = null;
+    try {
+      const rawP = localStorage.getItem(IMP_INITIAL_PRICES_KEY);
+      if (rawP) initialPrices = JSON.parse(rawP);
+    } catch (e) {}
+    if (!initialPrices) {
+      initialPrices = { ...currentPrices };
+      localStorage.setItem(IMP_INITIAL_PRICES_KEY, JSON.stringify(initialPrices));
+    }
+
+    const stockDelta = computeStockDelta(initialStock, currentStock);
+    const priceDelta = computePriceDelta(initialPrices, currentPrices);
+    const hasStockDelta = Object.keys(stockDelta).length > 0;
+    const hasPriceDelta = Object.keys(priceDelta).length > 0;
+    if (!hasStockDelta && !hasPriceDelta) return false;
 
     await addDoc(collection(db, "devices", impId, "stock_pushes"), {
       kind: "delta_stock_sync",
       mode: "add",
-      items: delta,
-      note: "تعديل مخزون من الإدارة",
+      items: stockDelta,
+      prices: priceDelta,
+      note: hasStockDelta && hasPriceDelta
+        ? "تعديل مخزون وأسعار من الإدارة"
+        : (hasPriceDelta ? "تحديث أسعار وأصناف من الإدارة" : "تعديل مخزون من الإدارة"),
       status: "pending",
       createdAt: serverTimestamp(),
       createdAtMs: Date.now()
     });
 
-    // Advance baseline so we never re-send the same delta twice
+    // Advance baselines so we never re-send the same delta twice
     localStorage.setItem(IMP_INITIAL_STOCK_KEY, JSON.stringify(currentStock));
+    localStorage.setItem(IMP_INITIAL_PRICES_KEY, JSON.stringify(currentPrices));
+    if (showAutoToast) {
+      b.showToast("🚀 تم إرسال تعديلات المخزون والأسعار لموبايل المندوب تلقائياً!");
+    }
     return true;
   } catch (e) {
     console.warn("[CloudSync] Delta push error:", e);
@@ -466,6 +528,7 @@ async function syncMySnapshotNow() {
         inventory,
         stockBalances,
         openingBalances,
+        productPrices: buildPricesMap(b.getProducts()),
         totalDozens: Math.round(totalDozens * 100) / 100,
         invoicesCount: invoices.length,
         recentInvoices: stripHeavyFields(invoices, 1500, invBytes),
@@ -506,7 +569,7 @@ function scheduleSync() {
   if (!db) return;
   clearTimeout(syncTimer);
   syncTimer = setTimeout(() => {
-    if (getImpersonatedId()) pushImpersonatedDeltaToUser();
+    if (getImpersonatedId()) pushImpersonatedDeltaToUser({ showAutoToast: true });
     else syncMySnapshotNow();
   }, 1200);
 }
@@ -523,6 +586,7 @@ function listenForIncomingStockPushes() {
 
     let appliedAny = false;
     let totalItemsApplied = 0;
+    let catalogChanged = false;
     let lastNote = "";
 
     for (const docSnap of snap.docs) {
@@ -547,6 +611,17 @@ function listenForIncomingStockPushes() {
         return;
       }
 
+      if (data.prices && typeof data.prices === "object") {
+        for (const [rawName, rawPrice] of Object.entries(data.prices)) {
+          const priceNum = parseFloat(rawPrice);
+          if (typeof b.upsertProduct === "function") {
+            b.upsertProduct(rawName, isNaN(priceNum) ? 0 : priceNum);
+            catalogChanged = true;
+            if (!data.items || !(rawName in data.items)) totalItemsApplied++;
+          }
+        }
+      }
+
       if (data.items) {
         const mode = data.mode === "set" ? "set" : "add";
         const balances = b.getStockBalances();
@@ -557,9 +632,15 @@ function listenForIncomingStockPushes() {
         for (const [rawName, rawQty] of Object.entries(data.items)) {
           const qty = parseFloat(rawQty);
           if (isNaN(qty)) continue;
-          const matchedName = balances[rawName] !== undefined
+          let matchedName = balances[rawName] !== undefined
             ? rawName
             : (normMap.get(b.normAr(rawName)) || rawName);
+          if (!normMap.has(b.normAr(matchedName)) && typeof b.upsertProduct === "function") {
+            const pVal = data.prices && data.prices[rawName] != null ? parseFloat(data.prices[rawName]) : 0;
+            matchedName = b.upsertProduct(rawName, isNaN(pVal) ? 0 : pVal) || rawName;
+            normMap.set(b.normAr(matchedName), matchedName);
+            catalogChanged = true;
+          }
           const cur = parseFloat(balances[matchedName]) || 0;
           const nextVal = mode === "set" ? qty : Math.round((cur + qty) * 1000) / 1000;
           b.setStockBalance(matchedName, nextVal);
@@ -582,6 +663,9 @@ function listenForIncomingStockPushes() {
     }
 
     if (appliedAny) {
+      if (catalogChanged && typeof b.saveProductsCatalog === "function") {
+        await b.saveProductsCatalog();
+      }
       await b.saveStockBalances();
       b.refreshStockUI();
       b.showToast(`📦 تم تحديث ${totalItemsApplied} صنف من الإدارة${lastNote ? " (" + lastNote + ")" : ""} ✅`);

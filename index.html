@@ -4246,6 +4246,7 @@ async function loadProductsCatalog(){
 async function saveProductsCatalog(){
   try{
     await window.storage.set('catalog:custom_products', JSON.stringify(PRODUCTS), false);
+    if(window.__SAYYAD_CLOUD_SYNC__) window.__SAYYAD_CLOUD_SYNC__();
   }catch(e){}
 }
 
@@ -6050,6 +6051,20 @@ window.__SAYYAD_BRIDGE__ = {
   getDeviceName: () => savedDeviceName,
   getUserInventory: () => savedUserInventory,
   getProducts: () => PRODUCTS,
+  upsertProduct: (rawName, rawPrice) => {
+    const cleanName = String(rawName || '').trim();
+    if (!cleanName) return cleanName;
+    const price = Number(rawPrice);
+    const nKey = normAr(cleanName);
+    let existing = PRODUCTS.find(p => p.name === cleanName || normAr(p.name) === nKey);
+    if (existing) {
+      if (Number.isFinite(price) && price > 0) existing.price = price;
+      return existing.name;
+    }
+    PRODUCTS.push({ id: PRODUCTS.length, name: cleanName, price: (Number.isFinite(price) && price > 0) ? price : 0 });
+    return cleanName;
+  },
+  saveProductsCatalog: () => saveProductsCatalog(),
   getStockBalances: () => STOCK_BALANCES,
   setStockBalance: (name, val) => { STOCK_BALANCES[name] = val; },
   getOpeningBalances: () => OPENING_BALANCES,
